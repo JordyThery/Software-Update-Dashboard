@@ -33,7 +33,7 @@ A read-only Mac app that answers, for the devices a Blueprint is scoped to, whet
 
 ## Rules
 
-- **Read only.** The app never changes anything in Jamf: its clients allow GET and HEAD only (`ConnectionsModel.permits`), plus the sign-in. It asks only for read permissions: `blueprints:read`, `devices:read`, `device-groups:read`, `declarations:read`.
+- **Read only.** The app never changes anything in Jamf: its clients allow GET and HEAD only (`ConnectionsModel.permits`), plus the sign-in. It asks only for read permissions: `blueprints:read`, `devices:read`, `device-groups:read`, `declarations:read`. The README’s Permissions table moves with the code, in the same commit, whenever a permission is added, removed or renamed (`ConnectionsModel.requiredChecks` and `optionalPermissions`; the unit test `ReadmePermissionsTests` checks it).
 - **Term search.** Before every commit, run `../_release-gate/sud-scan.sh` (its terms are in `../_release-gate/sud-terms.txt`, outside every repo) and report the result. Never write the terms into the repo: not in code, comments, tests, docs or commit messages.
 - **No real identifiers.** Never write a hostname, tenant name, serial or environment ID into the repo. Tests and scripts use role names and made-up values.
 - No third-party code copied: JAMFGetDDMInfo is GPL and may only inform. Jordy’s own source app may be reused or adapted, but is never named in the repo.
