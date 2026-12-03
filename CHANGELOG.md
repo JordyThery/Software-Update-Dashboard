@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.4 — 2026-12-03
+
+- Requests to Jamf identify Software Update Dashboard by name and version, as Jamf recommends.
+- When a server answers an error with a web page, the error message no longer shows the page’s code; the activity log still keeps the full answer.
+
 ## 0.4.3 — 2026-11-28
 
 - **A first read keeps going** when you leave the Overview or a Blueprint’s page while it runs; Stop Refresh ends it, on the Blueprint’s page or, for all of them, on the Overview. A Blueprint whose read you stopped now says “Refresh Stopped” instead of reporting an error, and isn’t read again until you ask.
