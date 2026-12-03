@@ -43,7 +43,7 @@ A read-only Mac app that shows, for the devices a Blueprint is scoped to, whethe
 ## Requirements
 
 - macOS 15 or later.
-- A Jamf Platform API integration with read permissions only: `blueprints:read`, `devices:read`, `device-groups:read` and `declarations:read`.
+- A Jamf Platform API integration with read permissions only (see [Permissions](#permissions)).
 
 ## Installation
 
@@ -70,6 +70,17 @@ Software Update Dashboard never changes anything in Jamf. It sends only GET and 
 ## Building from source
 
 Open `Software Update Dashboard.xcodeproj` in Xcode 27 or later and run (⌘R). The app’s only package dependency is [JTKit](https://github.com/JordyThery/JTKit), the shared package of these apps. Resolving it also downloads Microsoft’s MSAL, which JTKit uses for Intune sign-in and which this app doesn’t link or ship.
+
+## Permissions
+
+The app connects through a Jamf Platform API integration; its permissions are set on the API integration in Jamf Account. It needs read permissions only. Test Connection checks the three required ones; without the optional one, a refresh still runs, and only Blueprint health and the declaration reports in Inspect and Content Caches are left out.
+
+| Permission | Needed for | Endpoint |
+|---|---|---|
+| Blueprints — Read (`blueprints:read`) | **Required.** Lists Blueprints, their software update and scope | `GET blueprints/v1/blueprints` |
+| Device groups — Read (`device-groups:read`) | **Required.** The groups a Blueprint is scoped to and their members | `GET pro/v2/groups`, `GET pro/v2/mobile-device-groups/…` |
+| Devices — Read (`devices:read`) | **Required.** Each device’s inventory and update status, and the Macs’ content caches | `GET pro/v1/ddm/…/status-items`, `GET pro/v4/computers-inventory` |
+| Declarations reporting — Read (`declarations:read`) | Optional. Blueprint health, and the declaration reports in Inspect and Content Caches | `GET ddm/report/v1/declarations/…/devices`, `GET ddm/report/v1/devices/…/declarations` |
 
 ## Credits
 
