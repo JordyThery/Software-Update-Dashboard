@@ -195,18 +195,17 @@ final class ConnectionsModel {
         return try client(for: record, typedSecret: nil)
     }
 
-    /// Apple’s release data, on the demo network in demo mode.
+    /// Apple’s release data, on the demo network in demo mode. No User-Agent of
+    /// its own: JTKit’s names the app and its version, as Jamf’s guidelines ask.
     func appleReleases() -> AppleReleases.Client {
-        let userAgent = "Software Update Dashboard/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0")"
         if demoChoice.isActive, let connection = demoChoice.selected, let source = demo.source(for: connection) {
             return AppleReleases.Client(recorder: RequestRecorder(session: source.session, log: activityLog, service: "Apple release data"),
-                                        userAgent: userAgent, sofaURL: DemoAppleReleaseServer.sofaURL,
+                                        sofaURL: DemoAppleReleaseServer.sofaURL,
                                         gdmfURL: DemoAppleReleaseServer.gdmfURL)
         }
         let session = TestRun.isActive && !LiveLaunch.isSwitched
             ? TestRun.refusingSession(log: .savedConnections, message: UnderTest.refusal) : Self.jamfSession
-        return AppleReleases.Client(recorder: RequestRecorder(session: session, log: activityLog, service: "Apple release data"),
-                                    userAgent: userAgent)
+        return AppleReleases.Client(recorder: RequestRecorder(session: session, log: activityLog, service: "Apple release data"))
     }
 
     /// GET and HEAD only: the app never changes anything in Jamf.
