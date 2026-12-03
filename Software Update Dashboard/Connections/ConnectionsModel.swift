@@ -195,18 +195,17 @@ final class ConnectionsModel {
         return try client(for: record, typedSecret: nil)
     }
 
-    /// Apple’s release data, on the demo network in demo mode.
+    /// Apple’s release data, on the demo network in demo mode. No User-Agent of
+    /// its own: JTKit’s names the app and its version, as Jamf’s guidelines ask.
     func appleReleases() -> AppleReleases.Client {
-        let userAgent = "Software Update Dashboard/\(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0")"
         if demoChoice.isActive, let connection = demoChoice.selected, let source = demo.source(for: connection) {
             return AppleReleases.Client(recorder: RequestRecorder(session: source.session, log: activityLog, service: "Apple release data"),
-                                        userAgent: userAgent, sofaURL: DemoAppleReleaseServer.sofaURL,
+                                        sofaURL: DemoAppleReleaseServer.sofaURL,
                                         gdmfURL: DemoAppleReleaseServer.gdmfURL)
         }
         let session = TestRun.isActive && !LiveLaunch.isSwitched
             ? TestRun.refusingSession(log: .savedConnections, message: UnderTest.refusal) : Self.jamfSession
-        return AppleReleases.Client(recorder: RequestRecorder(session: session, log: activityLog, service: "Apple release data"),
-                                    userAgent: userAgent)
+        return AppleReleases.Client(recorder: RequestRecorder(session: session, log: activityLog, service: "Apple release data"))
     }
 
     /// GET and HEAD only: the app never changes anything in Jamf.
@@ -232,12 +231,22 @@ final class ConnectionsModel {
         AppConnection(connection: Connection(name: "New Connection", service: .jamfPlatform, region: .eu))
     }
 
-    /// Signs in and checks each read permission the app uses that has a list
-    /// to try (declarations:read has none: it is checked on the first Inspect).
+    /// The read permissions the app can’t work without: Test Connection
+    /// checks each of them. The README’s Permissions table lists them as
+    /// required (`ReadmePermissionsTests`).
+    nonisolated static let requiredChecks: [JamfPlatform.PermissionCheck] = [.blueprintsRead, .deviceGroupsRead, .devicesRead]
+
+    /// The read permissions whose absence only leaves a part out: without
+    /// declarations:read, a refresh runs without Blueprint health and the
+    /// declaration reports. It has no list to try, so Test Connection
+    /// doesn’t check it; the first Inspect does.
+    nonisolated static let optionalPermissions: [String] = [JamfPlatform.Permission.declarationsRead]
+
+    /// Signs in and checks each read permission the app can’t work without.
     func testConnection(_ record: AppConnection, typed: [ConnectionSecretKind: String]) async throws -> String {
         let typedSecret = typed[.main].flatMap { $0.isEmpty ? nil : $0 }
         let client = try client(for: record, typedSecret: typedSecret)
-        return try await client.testConnection(checks: [.blueprintsRead, .deviceGroupsRead, .devicesRead]) {
+        return try await client.testConnection(checks: Self.requiredChecks) {
             let groups = try await client.mobileDeviceGroups().count + client.computerGroups().count
             return "\(groups) Jamf Pro \(groups == 1 ? "group" : "groups")"
         }
