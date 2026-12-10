@@ -53,7 +53,7 @@ struct BlueprintCommands: Commands {
             ForEach(CacheFilter.allCases) { filter in
                 Toggle(filter.menuTitle, isOn: Binding(get: { showsCaches && focus?.model.caches.filter == filter },
                                                        set: { if $0 { focus?.model.caches.filter = filter } }))
-                    .disabled(!showsCaches || focus?.model.caches.hasCaches != true)
+                    .disabled(!showsCaches || (focus?.model.cacheCount ?? 0) == 0)
             }
             Divider()
         }
@@ -68,14 +68,14 @@ struct BlueprintCommands: Commands {
                 // the Overview: its first reads or Refresh All
                 Button("Stop Refresh") { focus?.model.stopReadingAll() }
                     .keyboardShortcut(".")
-            } else if showsCaches, focus?.model.caches.isSweeping == true {
-                // Content Caches: its sweep
-                Button("Stop Refresh") { focus?.model.caches.stop() }
+            } else if showsCaches, focus?.model.isSweepingCaches == true {
+                // Content Caches: its sweeps
+                Button("Stop Refresh") { focus?.model.stopCacheSweeps() }
                     .keyboardShortcut(".")
             } else {
                 Button("Refresh") {
                     if let id = selectedID, let model = focus?.model { Task { await model.refresh(id) } }
-                    else if showsCaches, let caches = focus?.model.caches { Task { await caches.sweep() } }
+                    else if showsCaches { focus?.model.startCacheSweeps() }
                 }
                 .keyboardShortcut("r")
                 .disabled(selectedID == nil && !showsCaches)

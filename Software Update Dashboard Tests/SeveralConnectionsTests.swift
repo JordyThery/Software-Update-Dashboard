@@ -769,4 +769,76 @@ struct ReportsAndSearchTests {
         #expect(model.deviceToShow?.tracked == ownB.id)
     }
 }
+
+@Suite("Several connections, step 6: Content Caches per connection")
+@MainActor
+struct CachesPerConnectionTests {
+    @Test("With one connection, its caches are the connection in use’s, as before")
+    func oneConnection() async throws {
+        let setup = try await SeveralConnectionsSetup("caches-one")
+        let model = setup.model
+        #expect(model.cachesModel(for: setup.a.id) === model.caches)
+        #expect(model.connectionCaches.isEmpty)
+        await model.sweepCaches(of: model.connectionIDsInView)
+        #expect(model.caches.latest != nil)
+        #expect(setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+    }
+
+    @Test("All Connections: each connection’s caches on their own, each read from its own Jamf; the count adds up")
+    func each() async throws {
+        let setup = try await SeveralConnectionsSetup("caches-each")
+        let model = setup.model
+        setup.connections.allChoice.isChosen = true
+        await eventually("B’s caches are made") { model.connectionCaches[setup.b.id] != nil }
+        let a = model.cachesModel(for: setup.a.id)
+        let b = model.cachesModel(for: setup.b.id)
+        #expect(a !== b && a === model.caches)
+        #expect(b.targetID == setup.b.id)
+        let problems = await model.sweepCaches(of: model.connectionIDsInView)
+        #expect(problems.isEmpty)
+        let found = try #require(a.latest?.caches.count)
+        #expect(found > 0)
+        #expect(b.latest?.caches.count == found)
+        #expect(model.cacheCount == 2 * found)
+        #expect(!setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+    }
+
+    @Test("A connection whose caches can’t be read is named; the other’s are read")
+    func failing() async throws {
+        let setup = try await SeveralConnectionsSetup("caches-fail")
+        let model = setup.model
+        setup.connections.allChoice.isChosen = true
+        await eventually("B’s caches are made") { model.connectionCaches[setup.b.id] != nil }
+        setup.organizations.setRefusing(true, for: TwoOrganizations.hostB)
+        let problems = await model.sweepCaches(of: model.connectionIDsInView)
+        #expect(problems.count == 1)
+        #expect(problems.first?.hasPrefix("Organization B – Content caches: ") == true)
+        #expect(model.caches.latest != nil)
+    }
+
+    @Test("Leaving All Connections drops the other connection’s caches and keeps the connection in use’s")
+    func backToOne() async throws {
+        let setup = try await SeveralConnectionsSetup("caches-back")
+        let model = setup.model
+        setup.connections.allChoice.isChosen = true
+        await eventually("B’s caches are made") { model.connectionCaches[setup.b.id] != nil }
+        await model.sweepCaches(of: model.connectionIDsInView)
+        setup.connections.allChoice.isChosen = false
+        await eventually("B’s caches are gone") { model.connectionCaches.isEmpty }
+        #expect(model.caches.latest != nil)
+    }
+
+    @Test("Automatic refresh with every connection sweeps every connection’s caches after their Blueprints")
+    func automatic() async throws {
+        let setup = try await SeveralConnectionsSetup("caches-auto")
+        let model = setup.model
+        setup.connections.readsEveryConnection = true
+        await eventually("B’s caches are made") { model.connectionCaches[setup.b.id] != nil }
+        let automation = AutoRefresh(model: model, defaults: setup.defaults)
+        await automation.runOnce()
+        #expect(automation.lastError == nil)
+        #expect(model.cachesModel(for: setup.a.id).latest != nil)
+        #expect(model.cachesModel(for: setup.b.id).latest != nil)
+    }
+}
 }

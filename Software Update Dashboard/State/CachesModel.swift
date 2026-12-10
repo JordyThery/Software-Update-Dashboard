@@ -2,7 +2,8 @@ import Foundation
 import JTKit
 import Observation
 
-/// The content caches of the connection in use: the latest sweep and the
+/// The content caches of one connection (the connection in use unless
+/// `connectionID` names one): the latest sweep and the
 /// trend of every cache, read with JTKit’s `ContentCacheRules.Sweep` (GET
 /// only) and kept in `ContentCaches/<connection ID>/` (`CacheArchive`). Demo
 /// Mode keeps its sweeps in memory, seeded with ten days of sample history.
@@ -34,19 +35,32 @@ final class CachesModel {
     /// Demo Mode’s Blueprints without a caching declaration, in memory.
     @ObservationIgnored private var demoKnown: [String: String] = [:]
 
-    init(connections: ConnectionsModel, archive: CacheArchive? = nil) {
+    /// The connection whose caches these are; nil: the connection in use.
+    let connectionID: UUID?
+
+    init(connections: ConnectionsModel, archive: CacheArchive? = nil, connectionID: UUID? = nil) {
         self.connections = connections
         archiveOverride = archive
+        self.connectionID = connectionID
     }
 
     private var isDemo: Bool { connections.demoChoice.isActive }
+
+    /// The connection read: the one named, else the connection in use.
+    var targetID: UUID? { connectionID ?? connections.connectionInUse?.id }
+
+    /// Changes when the connection read does (a switch, or another tenant).
+    private var currentKey: String {
+        guard let connectionID else { return connections.inUseKey }
+        return connections.key(forID: connectionID) ?? "none"
+    }
 
     /// Where the connection in use keeps its sweeps: the live check’s run
     /// folder under the live-check switch; none in Demo Mode or under tests
     /// (in memory); otherwise the app’s container.
     var archive: CacheArchive? {
         if let archiveOverride { return archiveOverride }
-        guard !isDemo, let id = connections.connectionInUse?.id else { return nil }
+        guard !isDemo, let id = targetID else { return nil }
         if let folder = LiveLaunch.appFilesFolder(CacheArchive.folderName) {
             return CacheArchive(folder: folder.appending(path: id.uuidString, directoryHint: .isDirectory))
         }
@@ -62,9 +76,9 @@ final class CachesModel {
     /// Reads the newest sweep and the trend off the main thread.
     func load() async {
         guard let archive else { return }
-        let key = connections.inUseKey
+        let key = currentKey
         let (record, trend) = await Task.detached(priority: .utility) { (archive.latest(), archive.trend()) }.value
-        guard connections.inUseKey == key, !isSweeping else { return }
+        guard currentKey == key, !isSweeping else { return }
         latest = record
         self.trend = trend
     }
@@ -87,7 +101,7 @@ final class CachesModel {
     /// One sweep of the connection in use; `stop` ends it, and so does
     /// canceling the caller (Stop in the automatic refresh).
     func sweep() async {
-        guard !isSweeping, connections.connectionInUse != nil else { return }
+        guard !isSweeping, targetID != nil else { return }
         // busy from here, before the read starts: a second call in the same turn does nothing
         isSweeping = true
         error = nil
@@ -107,12 +121,12 @@ final class CachesModel {
 
     private func read() async {
         // a switch of Demo Mode or the connection meanwhile drops the result
-        let key = connections.inUseKey
+        let key = currentKey
         let isDemo = isDemo
         let archive = archive
-        let serverTimeZone = connections.serverTimeZone
+        let serverTimeZone = targetID.map(connections.serverTimeZone(for:)) ?? connections.serverTimeZone
         do {
-            guard let client = try connections.client() else { throw RefreshError("No connection in use.") }
+            guard let id = targetID, let client = try connections.client(for: id) else { throw RefreshError("No connection in use.") }
             var sweep = ContentCacheRules.Sweep(client: client)
             sweep.serverTimeZone = serverTimeZone
             let known: [String: String]
@@ -122,7 +136,7 @@ final class CachesModel {
             let result = try await sweep.read(skipping: known) { step in
                 Task { @MainActor in if self.isSweeping { self.progress = step } }
             }
-            guard connections.inUseKey == key else { return }
+            guard currentKey == key else { return }
             let record = CacheSweepRecord(result, serverTimeZone: serverTimeZone)
             let snapshots = result.snapshots
             if isDemo {
@@ -139,7 +153,7 @@ final class CachesModel {
                         return archive.trend()
                     }
                 }.value
-                guard connections.inUseKey == key else { return }
+                guard currentKey == key else { return }
                 switch saved {
                 case .success(let read):
                     trend = read
@@ -156,9 +170,9 @@ final class CachesModel {
             }
             latest = record
         } catch is CancellationError {
-            if connections.inUseKey == key { error = DashboardModel.stopped }
+            if currentKey == key { error = DashboardModel.stopped }
         } catch {
-            if connections.inUseKey == key { self.error = error.localizedDescription }
+            if currentKey == key { self.error = error.localizedDescription }
         }
     }
 

@@ -39,7 +39,11 @@ struct ContentView: View {
                 if connections.connectionInUse == nil {
                     NoConnectionView(demo: connections.demo)
                 } else if model.selection == .caches {
-                    CachesView(model: model)
+                    if model.showsSeveralConnections {
+                        AllConnectionsCachesView(model: model)
+                    } else {
+                        CachesView(model: model)
+                    }
                 } else if case .blueprint(let id)? = model.selection, let tracked = model.tracked(id) {
                     BlueprintView(model: model, tracked: tracked, page: $page, exportRequest: $exportRequest, sheet: $sheet,
                                   exportPDF: exportPDF)
@@ -242,7 +246,7 @@ struct SidebarView: View {
                 .tag(DashboardModel.Selection.overview)
             // always there: the empty state says when the caches were last read
             Label("Content Caches", systemImage: "server.rack")
-                .badge(model.caches.latest.map { $0.caches.count } ?? 0)
+                .badge(model.cacheCount)
                 .tag(DashboardModel.Selection.caches)
             if model.showsSeveralConnections {
                 // All Connections: under each connection’s name, so Blueprints of the same name stay apart

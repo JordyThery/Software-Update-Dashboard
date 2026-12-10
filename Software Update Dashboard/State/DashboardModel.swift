@@ -43,6 +43,11 @@ final class DashboardModel {
     let connections: ConnectionsModel
     /// The content caches of the connection in use (Content Caches in the sidebar).
     let caches: CachesModel
+    /// The content caches of each other connection held (All Connections,
+    /// or Refresh every connection); each kept in its own folder.
+    private(set) var connectionCaches: [UUID: CachesModel] = [:]
+    /// The connection in use `caches` was loaded for (`ConnectionsModel.inUseKey`).
+    @ObservationIgnored private var cachesKey = ""
     /// Notifications per tracked Blueprint, after each refresh.
     let notifier: Notifier
     var selection: Selection? = .overview
@@ -140,7 +145,9 @@ final class DashboardModel {
         var key = followedKey
         var keys = keysHeld()
         await loadHistory()
+        cachesKey = connections.inUseKey
         await caches.load()
+        await syncConnectionCaches()
         while !Task.isCancelled {
             // a change made while loading counts too: wait only when there is none
             if followedKey == key {
@@ -159,6 +166,7 @@ final class DashboardModel {
             if firstReadsWanted { readFirstTime() }
             await loadHistory()
             await caches.load()
+            await syncConnectionCaches()
         }
     }
 
@@ -466,7 +474,73 @@ final class DashboardModel {
     /// `connectionsAtATime` connections at once), then the content caches.
     func refreshAll() async {
         await readConnections(connectionIDsInView, onlyUnread: false)
-        if !Task.isCancelled { await caches.sweep() }
+        if !Task.isCancelled { await sweepCaches(of: connectionIDsInView) }
+    }
+
+    // MARK: Content caches per connection
+
+    /// A connection’s content caches: the connection in use’s `caches`, or
+    /// its own for any other connection held.
+    func cachesModel(for connectionID: UUID) -> CachesModel {
+        if connectionID == connections.connectionInUse?.id { return caches }
+        return connectionCaches[connectionID] ?? caches
+    }
+
+    /// Makes the caches of every connection held other than the one in use
+    /// (each reads its own folder), and forgets the others.
+    private func syncConnectionCaches() async {
+        let inUse = connections.connectionInUse?.id
+        let wanted = Set(connectionIDsHeld.filter { $0 != inUse })
+        for (id, model) in connectionCaches where !wanted.contains(id) {
+            model.connectionChanged()
+            connectionCaches[id] = nil
+        }
+        for id in connectionIDsHeld where wanted.contains(id) && connectionCaches[id] == nil {
+            let model = CachesModel(connections: connections, connectionID: id)
+            connectionCaches[id] = model
+            await model.load()
+        }
+    }
+
+    /// One content cache sweep per connection, up to `connectionsAtATime`
+    /// at a time; what went wrong, one line per connection (named when there
+    /// are several).
+    @discardableResult
+    func sweepCaches(of ids: [UUID]) async -> [String] {
+        var pending = ids[...]
+        await withTaskGroup(of: Void.self) { group in
+            var going = 0
+            while !pending.isEmpty || going > 0 {
+                while going < Self.connectionsAtATime, !Task.isCancelled, let id = pending.popFirst() {
+                    let model = cachesModel(for: id)
+                    group.addTask { await model.sweep() }
+                    going += 1
+                }
+                guard going > 0, await group.next() != nil else { break }
+                going -= 1
+            }
+        }
+        return ids.compactMap { id in
+            cachesModel(for: id).error.map { ids.count > 1 ? "\(connectionName(id)) – Content caches: \($0)" : "Content caches: \($0)" }
+        }
+    }
+
+    /// The caches page’s Refresh: every connection in view.
+    func startCacheSweeps() {
+        Task { await sweepCaches(of: connectionIDsInView) }
+    }
+
+    /// The caches page’s Stop: every connection in view.
+    func stopCacheSweeps() {
+        for id in connectionIDsInView { cachesModel(for: id).stop() }
+    }
+
+    /// A sweep runs for a connection in view.
+    var isSweepingCaches: Bool { connectionIDsInView.contains { cachesModel(for: $0).isSweeping } }
+
+    /// The caches found by the last sweeps of the connections in view.
+    var cacheCount: Int {
+        connectionIDsInView.map { cachesModel(for: $0).latest?.caches.count ?? 0 }.reduce(0, +)
     }
 
     /// Reads these connections’ tracked Blueprints (automatic refresh: every
@@ -601,7 +675,7 @@ final class DashboardModel {
         let task = Task { [weak self] in
             if everyHeld, let self {
                 await self.read(connections: self.connectionIDsHeld)
-                if !Task.isCancelled { await self.caches.sweep() }
+                if !Task.isCancelled { await self.sweepCaches(of: self.connectionIDsHeld) }
             } else {
                 await self?.refreshAll()
             }
@@ -871,7 +945,7 @@ final class DashboardModel {
     private func reportParts(_ list: [TrackedBlueprint]) -> [ReportPDF.Part] {
         list.map { tracked in
             var part = ReportPDF.Part(tracked: tracked, result: results[tracked.id], saved: newestSaved(tracked.id), snapshots: snapshots(tracked.id))
-            part.sites = caches.sites(of: part.result?.devices ?? [])
+            part.sites = cachesModel(for: tracked.connectionID).sites(of: part.result?.devices ?? [])
             return part
         }
     }
@@ -1141,7 +1215,15 @@ final class DashboardModel {
     /// that left the view or now reads another tenant; what was read for
     /// those still in view as they were (`kept`, by connection ID) stays.
     func connectionChanged(keeping kept: Set<UUID> = []) {
-        caches.connectionChanged()
+        // the connection in use’s caches start over only when it changed
+        if kept.isEmpty || connections.inUseKey != cachesKey {
+            caches.connectionChanged()
+            cachesKey = connections.inUseKey
+        }
+        for (id, model) in connectionCaches where !kept.contains(id) {
+            model.connectionChanged()
+            connectionCaches[id] = nil
+        }
         // the Blueprints whose results stay: still in view, on a connection that didn’t change
         let staying = Set(heldBlueprints.filter { kept.contains($0.connectionID) }.map(\.id))
         let keys = Set(keysHeld().values)

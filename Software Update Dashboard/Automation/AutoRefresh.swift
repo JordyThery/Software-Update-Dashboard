@@ -107,8 +107,7 @@ final class AutoRefresh {
             }
             // then the content caches, once per run
             if !Task.isCancelled {
-                await model.caches.sweep()
-                if let error = model.caches.error { problems.append("Content caches: \(error)") }
+                problems += await model.sweepCaches(of: ids)
             }
             return problems
         }

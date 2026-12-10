@@ -387,9 +387,11 @@ extension CacheRow {
 struct CacheDetailView: View {
     let model: DashboardModel
     let row: CacheRow
+    /// The connection’s caches the row comes from; the connection in use’s by default.
+    var source: CachesModel?
     @State private var showsStatusItems = false
 
-    private var caches: CachesModel { model.caches }
+    private var caches: CachesModel { source ?? model.caches }
 
     var body: some View {
         ScrollView {
@@ -417,7 +419,7 @@ struct CacheDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $showsStatusItems) {
-            StatusItemsView(model: model, name: row.name, managementID: row.managementID, connectionID: model.connectionID)
+            StatusItemsView(model: model, name: row.name, managementID: row.managementID, connectionID: caches.targetID)
         }
     }
 
