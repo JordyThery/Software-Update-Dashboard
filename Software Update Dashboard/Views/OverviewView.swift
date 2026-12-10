@@ -82,7 +82,8 @@ struct BlueprintCards: View {
     let tracked: [TrackedBlueprint]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], spacing: 16) {
+        // cards of a row start at the top and are as tall as the tallest of the row
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
             ForEach(tracked) { tracked in
                 BlueprintCard(model: model, tracked: tracked)
             }
@@ -218,6 +219,7 @@ struct BlueprintCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
+            .frame(maxHeight: .infinity, alignment: .top)
             .background(.background.secondary, in: .rect(cornerRadius: 10))
         }
         .buttonStyle(.plain)

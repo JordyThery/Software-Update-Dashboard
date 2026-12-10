@@ -720,14 +720,15 @@ struct DeadlineZonesSection: View {
                 Text("No device has a deadline.").foregroundStyle(.secondary)
             } else {
                 Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 6) {
-                    ForEach(result.zones) { zone in
+                    // each row names its target when the Blueprint has several (`DeadlineRows`)
+                    ForEach(DeadlineRows.rows(result.zones, devices: result.devices)) { row in
                         GridRow {
-                            Text(zone.target.map { "\(zone.label), target \($0)" } ?? zone.label)
-                            Text("\(zone.deviceCount)").monospacedDigit().foregroundStyle(.secondary)
+                            Text(row.title)
+                            Text("\(row.deviceCount)").monospacedDigit().foregroundStyle(.secondary)
                                 .gridColumnAlignment(.trailing)
-                            Text(DeadlineZones.text(local: zone.localDeadline, reported: zone.reported) ?? "–")
+                            Text(row.deadline)
                             // the Mac note is said once, under the table
-                            if let unusual = zone.unusual, unusual != DeadlineZones.macNote {
+                            if let unusual = row.unusual {
                                 WarningLabel(unusual).font(.callout)
                             } else {
                                 Text("")

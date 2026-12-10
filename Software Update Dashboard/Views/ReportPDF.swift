@@ -116,7 +116,7 @@ enum ReportPDF {
         views.append(AnyView(MajorsSection(result: result)))
         if !part.fromHistory { views.append(AnyView(BlueprintHealthSection(result: result, versionsOnly: true))) }
         views.append(AnyView(HistoryChart(snapshots: part.snapshots)))
-        views.append(AnyView(DeadlineZonesSection(result: result)))
+        views += deadlineBlocks(result)
         if !result.replacements.isEmpty { views.append(AnyView(ReplacementSection(result: result))) }
         let attention = attentionDevices(result)
         if attention.isEmpty {
@@ -131,6 +131,23 @@ enum ReportPDF {
             }
         }
         return views
+    }
+
+    /// Deadline rows per block: a row can take three lines, so a block always fits a page unscaled.
+    static let deadlineRowsPerBlock = 12
+
+    /// Deadline per Time Zone as a table with fixed columns, in blocks of
+    /// `deadlineRowsPerBlock` rows, so a long one goes on over the next page
+    /// instead of being squeezed onto one.
+    static func deadlineBlocks(_ result: RefreshResult) -> [AnyView] {
+        let rows = DeadlineRows.rows(result.zones, devices: result.devices)
+        guard !rows.isEmpty else { return [AnyView(DeadlineZonesSection(result: result))] }
+        let hasMacNote = result.zones.contains { $0.unusual == DeadlineZones.macNote }
+        return stride(from: 0, to: rows.count, by: deadlineRowsPerBlock).map { start in
+            let end = min(start + deadlineRowsPerBlock, rows.count)
+            return AnyView(ReportDeadlineRows(title: start == 0 ? "Deadline per Time Zone" : "Deadline per Time Zone (continued)",
+                                              rows: Array(rows[start..<end]), isLast: end == rows.count, macNote: hasMacNote))
+        }
     }
 
     /// The devices whose diagnosis needs someone to look, not on target, by name.
@@ -197,6 +214,45 @@ struct ReportTitle: View {
             Text("Made \(created.formatted(date: .long, time: .shortened)) from the last refresh of \(Plural.count(count, "tracked Blueprint")); nothing was read from Jamf for it.")
                 .font(.callout).foregroundStyle(ReportPDF.secondaryInk)
         }
+    }
+}
+
+/// Some rows of Deadline per Time Zone in the PDF: fixed column widths, so
+/// words never wrap letter by letter, and a header on every block.
+struct ReportDeadlineRows: View {
+    let title: String
+    let rows: [DeadlineRow]
+    /// The last block: the notes under the table.
+    var isLast = true
+    var macNote = false
+
+    static let zoneWidth: CGFloat = 180
+    static let countWidth: CGFloat = 44
+    static let deadlineWidth: CGFloat = 175
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            row("Time zone and target", "Devices", "Deadline", "Note", isHeader: true).font(.caption).foregroundStyle(ReportPDF.secondaryInk)
+            ForEach(rows) { item in
+                row(item.title, "\(item.deviceCount)", item.deadline, item.unusual ?? "")
+            }
+            if isLast {
+                if macNote { Text(DeadlineZones.macNote + ".").font(.callout) }
+                Text("Deadlines reported by the devices are shown in this Mac’s time zone; computed ones in each device’s local time.")
+                    .font(.caption).foregroundStyle(ReportPDF.secondaryInk)
+            }
+        }
+    }
+
+    private func row(_ zone: String, _ count: String, _ deadline: String, _ note: String, isHeader: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(zone).frame(width: Self.zoneWidth, alignment: .leading)
+            Text(count).monospacedDigit().frame(width: Self.countWidth, alignment: .trailing)
+            Text(deadline).frame(width: Self.deadlineWidth, alignment: .leading)
+            Text(note).font(isHeader ? .caption : .callout).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

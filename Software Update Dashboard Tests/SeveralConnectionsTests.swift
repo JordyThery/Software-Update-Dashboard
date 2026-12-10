@@ -895,4 +895,80 @@ struct MissingConnectionTests {
         #expect(ConnectionsModel.noConnectionInUse == "No connection in use.")
     }
 }
+
+@Suite("Deadline per Time Zone: targets named, rows merged, a long table over several PDF pages")
+@MainActor
+struct DeadlineTableTests {
+    static let zones = ["Europe/Brussels", "Europe/Paris", "Europe/London", "Europe/Berlin", "Europe/Madrid", "Europe/Rome",
+                        "Europe/Lisbon", "Europe/Dublin", "Europe/Vienna", "Europe/Oslo", "Europe/Helsinki", "Europe/Athens",
+                        "America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "America/Sao_Paulo",
+                        "Asia/Tokyo", "Asia/Singapore", "Asia/Dubai", "Australia/Sydney", "Africa/Johannesburg"]
+
+    /// A made-up Blueprint of 22 devices, each in its own time zone, half on target 27.1 and half on 26.7.4.
+    private func manyZones() async throws -> (tracked: TrackedBlueprint, saved: HistorySnapshot) {
+        let setup = try await SeveralConnectionsSetup("zones", tracked: [(0, SeveralConnectionsSetup.iPads), (0, SeveralConnectionsSetup.macs)])
+        await setup.model.refreshAll()
+        let devices = setup.model.trackedBlueprints.flatMap { setup.model.results[$0.id]?.devices ?? [] }
+        try #require(devices.count >= Self.zones.count)
+        var shown = Array(devices.prefix(Self.zones.count))
+        for index in shown.indices {
+            shown[index].timeZone = Self.zones[index]
+            shown[index].targetVersion = index.isMultiple(of: 2) ? "27.1" : "26.7.4"
+            shown[index].deadlineLocal = index.isMultiple(of: 2) ? "2026-12-20T23:59:00" : "2026-12-27T23:59:00"
+            shown[index].deadlineDate = nil
+        }
+        let tracked = try setup.tracked(setup.a)
+        return (tracked, HistorySnapshot(date: Date(), target: "Minor updates", devices: shown, scope: []))
+    }
+
+    @Test("A Blueprint with two targets: every row names its target, one row per zone")
+    func targetsNamed() async throws {
+        let (tracked, saved) = try await manyZones()
+        let result = ReportPDF.Part.result(saved, tracked: tracked)
+        let rows = DeadlineRows.rows(result.zones, devices: result.devices)
+        #expect(rows.count == Self.zones.count)
+        #expect(rows.allSatisfy { $0.target == "27.1" || $0.target == "26.7.4" })
+        #expect(Set(rows.map(\.label)) == Set(Self.zones))
+    }
+
+    @Test("Rows with the same time zone, target and deadline are one row; one target only: named zones show none, as before")
+    func merged() {
+        let local = "2026-12-20T23:59:00"
+        let zones = [DeadlineZone(zone: "Europe/Brussels", localDeadline: local, deviceCount: 2),
+                     DeadlineZone(zone: "Europe/Brussels", localDeadline: local, deviceCount: 3),
+                     DeadlineZone(zone: "Asia/Tokyo", localDeadline: local, deviceCount: 1)]
+        var device = Sample.classify(Sample.iPad("1"), nil)
+        device.timeZone = "Europe/Brussels"
+        device.targetVersion = "27.1"
+        device.deadlineLocal = local
+        device.deadlineDate = nil
+        let rows = DeadlineRows.rows(zones, devices: [device])
+        #expect(rows.count == 2)
+        #expect(rows[0].label == "Europe/Brussels" && rows[0].deviceCount == 5)
+        // a single target: a named zone’s row shows no target, as before
+        #expect(rows[0].target == nil && rows[0].title == "Europe/Brussels")
+    }
+
+    private func text(_ data: Data) throws -> String {
+        try #require(PDFDocument(data: data)?.string)
+    }
+
+    @Test("The PDF: a table that goes on over the next page, every row with its target, in a connection’s and the combined report")
+    func pdf() async throws {
+        let (tracked, saved) = try await manyZones()
+        let part = ReportPDF.Part(tracked: tracked, result: nil, saved: saved, snapshots: [])
+        let single = try text(await ReportPDF.make([part], demo: false, connection: "Organization A"))
+        let combined = try text(await ReportPDF.makeCombined([ReportPDF.Organization(name: "Organization A", line: "1 Blueprint", parts: [part])],
+                                                             demo: false))
+        for document in [single, combined] {
+            #expect(document.contains("Deadline per Time Zone (continued)"))
+            #expect(document.components(separatedBy: "Time zone and target").count - 1 == 2)
+            for zone in Self.zones { #expect(document.contains(zone), "\(zone)") }
+        }
+        // the table on its own: every row names its target (beside the two headers)
+        let table = try text(await ReportPDF.render(ReportPDF.deadlineBlocks(ReportPDF.Part.result(saved, tracked: tracked)).map { ($0, false) },
+                                                    title: "Table"))
+        #expect(table.components(separatedBy: "target").count - 1 == Self.zones.count + 2)
+    }
+}
 }
