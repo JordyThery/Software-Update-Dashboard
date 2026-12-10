@@ -459,7 +459,7 @@ final class DashboardModel {
     /// The Overview’s line across every connection in view.
     var acrossConnections: String {
         let ids = connectionIDsInView
-        return ConnectionSummary.across(ids.map(summary(of:)), unreadable: ids.filter { connectionErrors[$0] != nil }.count)
+        return ConnectionSummary.across(ids.map(summary(of:)), unreadable: ids.filter { connectionFailure($0) != nil }.count)
     }
 
     /// The latest counts: the refresh in this session, else the newest history.
@@ -609,6 +609,24 @@ final class DashboardModel {
         // every Blueprint failed: the connection itself couldn’t be read (sign-in, permission, network)
         if !attempted.isEmpty && failures.count == attempted.count && !Task.isCancelled { connectionErrors[id] = failures[0] }
         return attempted
+    }
+
+    /// Why a connection couldn’t be read, from any read: every Blueprint of
+    /// its last run failed, else its last content cache sweep failed (a
+    /// sign-in failure shows there too, also without tracked Blueprints).
+    /// A stop isn’t a failure.
+    func connectionFailure(_ id: UUID) -> String? {
+        if let error = connectionErrors[id] { return error }
+        guard let error = cachesModel(for: id).error, error != Self.stopped else { return nil }
+        return error
+    }
+
+    /// Try Again in a connection’s section: its Blueprints, and its content
+    /// caches when their last sweep failed.
+    func retry(connection id: UUID) {
+        startRefresh(connection: id)
+        let caches = cachesModel(for: id)
+        if caches.error != nil && caches.error != Self.stopped && !caches.isSweeping { Task { await caches.sweep() } }
     }
 
     /// Reads one connection’s Blueprints again (its section’s Refresh or Try Again).

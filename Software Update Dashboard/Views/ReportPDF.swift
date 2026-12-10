@@ -76,7 +76,8 @@ enum ReportPDF {
         var blocks: [(view: AnyView, newPage: Bool)] = []
         blocks.append((AnyView(ReportTitle(title: title, created: created, count: organizations.map(\.parts.count).reduce(0, +))), false))
         blocks.append((AnyView(ReportOrganizations(organizations: organizations.map { ($0.name, $0.line) })), false))
-        for organization in organizations {
+        // a connection without tracked Blueprints is only listed on the first page
+        for organization in organizations where !organization.parts.isEmpty {
             blocks.append((AnyView(ReportConnectionHeader(name: organization.name, line: organization.line)), true))
             for (index, part) in organization.parts.enumerated() {
                 var named = part

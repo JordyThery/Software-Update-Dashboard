@@ -461,8 +461,10 @@ struct ConnectionFailuresTests {
         #expect(model.summary(of: setup.b.id).line.contains("1 refresh failed"))
 
         setup.organizations.setRefusing(false, for: TwoOrganizations.hostB)
-        model.startRefresh(connection: setup.b.id)
-        await eventually("B is read") { model.results[ownB.id] != nil && !model.isReading(connection: setup.b.id) }
+        // Try Again: its Blueprints, and its content caches, whose sweep failed too
+        model.retry(connection: setup.b.id)
+        await eventually("B is read") { model.results[ownB.id] != nil && !model.isReading(connection: setup.b.id)
+                                        && model.connectionFailure(setup.b.id) == nil }
         #expect(model.connectionErrors[setup.b.id] == nil)
         #expect(!model.acrossConnections.contains("couldn’t be read"))
     }
@@ -969,6 +971,64 @@ struct DeadlineTableTests {
         let table = try text(await ReportPDF.render(ReportPDF.deadlineBlocks(ReportPDF.Part.result(saved, tracked: tracked)).map { ($0, false) },
                                                     title: "Table"))
         #expect(table.components(separatedBy: "target").count - 1 == Self.zones.count + 2)
+    }
+}
+
+@Suite("A connection that can’t sign in, without tracked Blueprints")
+@MainActor
+struct UnreadableConnectionTests {
+    /// Organizations A and B as usual, and C, saved with no tracked Blueprint, on a host that refuses everything.
+    private func withC(_ name: String) async throws -> (SeveralConnectionsSetup, Connection) {
+        let setup = try await SeveralConnectionsSetup(name, tracked: [(0, SeveralConnectionsSetup.iPads), (1, SeveralConnectionsSetup.macs)])
+        let c = TwoOrganizations.connection("Organization C", host: TwoOrganizations.hostC)
+        try setup.connections.saved.save(AppConnection(connection: c), secrets: [.main: "wrong-secret"])
+        setup.organizations.setRefusing(true, for: TwoOrganizations.hostC)
+        setup.connections.allChoice.isChosen = true
+        await eventually("three in view") { setup.model.connectionIDsInView.count == 3 && setup.model.connectionCaches[c.id] != nil }
+        return (setup, c)
+    }
+
+    @Test("Its failed content cache read shows in its section and counts in the line across; Try Again reads it")
+    func failureShown() async throws {
+        let (setup, c) = try await withC("unreadable-section")
+        let model = setup.model
+        await model.refreshAll()
+        #expect(model.summary(of: c.id).line == "No tracked Blueprints")
+        let failure = try #require(model.connectionFailure(c.id))
+        #expect(!failure.isEmpty)
+        #expect(model.connectionFailure(setup.a.id) == nil && model.connectionFailure(setup.b.id) == nil)
+        #expect(model.acrossConnections.contains("1 connection couldn’t be read"))
+
+        setup.organizations.setRefusing(false, for: TwoOrganizations.hostC)
+        model.retry(connection: c.id)
+        await eventually("C is read") { model.connectionFailure(c.id) == nil && !model.cachesModel(for: c.id).isSweeping }
+        #expect(!model.acrossConnections.contains("couldn’t be read"))
+    }
+
+    @Test("A stopped sweep isn’t a failure")
+    func stopIsNoFailure() async throws {
+        let (setup, c) = try await withC("unreadable-stop")
+        setup.organizations.setRefusing(false, for: TwoOrganizations.hostC)
+        setup.organizations.setDelay(1, for: TwoOrganizations.hostC)
+        let caches = setup.model.cachesModel(for: c.id)
+        let sweep = Task { await caches.sweep() }
+        await eventually("sweeping") { caches.isSweeping }
+        caches.stop()
+        await sweep.value
+        #expect(caches.error == DashboardModel.stopped)
+        #expect(setup.model.connectionFailure(c.id) == nil)
+    }
+
+    @Test("The combined PDF lists a connection without tracked Blueprints on its first page only, with no page of its own")
+    func combinedPDF() async throws {
+        let (setup, _) = try await withC("unreadable-pdf")
+        await setup.model.refreshAll()
+        let document = try #require(PDFDocument(data: await setup.model.combinedReportPDF()))
+        let pages = (0..<document.pageCount).compactMap { document.page(at: $0)?.string }
+        #expect(pages.first?.contains("This report covers 3 organizations") == true)
+        #expect(pages.first?.contains("Organization C") == true)
+        #expect(pages.dropFirst().allSatisfy { !$0.contains("Organization C") })
+        #expect(pages.dropFirst().contains { $0.contains("Organization B") })
     }
 }
 }
