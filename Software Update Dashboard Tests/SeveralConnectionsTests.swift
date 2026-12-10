@@ -180,6 +180,13 @@ func eventually(_ what: Comment, _ condition: () -> Bool) async {
     Issue.record("Never happened: \(what)")
 }
 
+/// Every suite of several connections, one test at a time: each reads up
+/// to four mock organizations, which is enough load on its own.
+@Suite("Several connections", .serialized)
+@MainActor
+struct SeveralConnectionsTests {}
+
+extension SeveralConnectionsTests {
 @Suite("Several connections, step 1: one connection in view works as before", .serialized)
 @MainActor
 struct OneConnectionUnchangedTests {
@@ -528,4 +535,124 @@ struct ConnectionFailuresTests {
         #expect(setup.model.sameJamfPro(as: setup.a.id) == nil)
         #expect(setup.model.sameJamfPro(as: setup.b.id) == nil)
     }
+}
+
+@Suite("Several connections, step 4: automatic refresh, menu bar, notifications", .serialized)
+@MainActor
+struct AutomationAcrossConnectionsTests {
+    @Test("The choice is saved under autoRefreshConnections; the connection in use by default, anything else reads as it")
+    func saved() async throws {
+        let setup = try await SeveralConnectionsSetup("auto-saved")
+        let connections = setup.connections
+        #expect(!connections.readsEveryConnection)
+        connections.readsEveryConnection = true
+        #expect(connections.defaults.string(forKey: "autoRefreshConnections") == "every")
+        #expect(ConnectionsModel.preview(defaults: connections.defaults).readsEveryConnection)
+        connections.defaults.set("something else", forKey: "autoRefreshConnections")
+        #expect(!ConnectionsModel.preview(defaults: connections.defaults).readsEveryConnection)
+    }
+
+    @Test("By default automatic refresh reads the connection in use only, as before")
+    func inUseOnly() async throws {
+        let setup = try await SeveralConnectionsSetup("auto-in-use")
+        let automation = AutoRefresh(model: setup.model, defaults: setup.defaults)
+        await automation.runOnce()
+        #expect(setup.model.results[try setup.tracked(setup.a).id] != nil)
+        #expect(setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+        #expect(automation.lastError == nil)
+    }
+
+    @Test("Every connection: also those the window doesn’t show, each in its history; a failure names its connection")
+    func every() async throws {
+        let setup = try await SeveralConnectionsSetup("auto-every")
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        setup.connections.readsEveryConnection = true
+        await eventually("B is held") { model.connectionIDsHeld == [setup.a.id, setup.b.id] }
+        // the window still shows the connection in use only
+        #expect(model.trackedBlueprints.map(\.id) == [ownA.id])
+        #expect(model.heldBlueprints.map(\.id) == [ownA.id, ownB.id])
+
+        let automation = AutoRefresh(model: model, defaults: setup.defaults)
+        await automation.runOnce()
+        #expect(model.results[ownA.id] != nil && model.results[ownB.id] != nil)
+        #expect(setup.history.entries(for: ownB.id).count == 1)
+        #expect(automation.lastError == nil)
+
+        setup.organizations.setRefusing(true, for: TwoOrganizations.hostB)
+        await automation.runOnce()
+        let error = try #require(automation.lastError)
+        #expect(error.hasPrefix("Organization B – \(SeveralConnectionsSetup.iPads): "))
+        #expect(!error.contains("Organization A"))
+        // the earlier result stays
+        #expect(model.results[ownB.id] != nil)
+    }
+
+    @Test("Every connection: a switch of the window keeps what was read for the others; the menu bar item lists them by connection")
+    func keepsOnSwitch() async throws {
+        let setup = try await SeveralConnectionsSetup("auto-switch")
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        setup.connections.readsEveryConnection = true
+        await eventually("B is held") { model.connectionIDsHeld.count == 2 }
+        await model.read(connections: model.connectionIDsHeld)
+        setup.connections.activeID = setup.b.id
+        await eventually("the window shows B") { model.trackedBlueprints.map(\.id) == [ownB.id] }
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(model.results[ownA.id] != nil && model.results[ownB.id] != nil)
+        #expect(model.trackedBlueprints(of: setup.a.id).map(\.id) == [ownA.id])
+
+        // the menu bar item opens A’s Blueprint: the window switches to A and shows it
+        model.show(trackedID: ownA.id)
+        await eventually("A’s Blueprint is open") { model.selection == .blueprint(ownA.id) }
+        #expect(setup.connections.activeID == setup.a.id)
+
+        // turned off again: only the window’s connection stays
+        setup.connections.readsEveryConnection = false
+        await eventually("B is dropped") { model.results[ownB.id] == nil }
+        #expect(model.results[ownA.id] != nil)
+    }
+
+    @Test("Refresh All in the menu bar item reads every connection it shows")
+    func menuBarRefreshAll() async throws {
+        let setup = try await SeveralConnectionsSetup("auto-menu")
+        let model = setup.model
+        setup.connections.readsEveryConnection = true
+        await eventually("B is held") { model.connectionIDsHeld.count == 2 }
+        model.startRefreshAll(everyHeld: true)
+        await eventually("both are read") { model.heldBlueprints.allSatisfy { model.results[$0.id] != nil } && !model.isReadingAll }
+        #expect(!setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+    }
+
+    @Test("With two connections saved, a notification names its connection; with one, it doesn’t")
+    func notificationSubtitle() async throws {
+        let setup = try await SeveralConnectionsSetup("auto-notify")
+        let ownA = try setup.tracked(setup.a)
+        // a refresh, then the same saved again with nobody on target, as the refresh before
+        await setup.model.refresh(ownA.id)
+        var before = try #require(setup.model.newestSaved(ownA.id))
+        for index in before.devices.indices { before.devices[index].category = .failed }
+        before.date = Date()
+        try setup.history.save(before, for: ownA.id)
+
+        func refreshed(_ name: String) async throws -> RefreshNotice? {
+            let model = DashboardModel(connections: setup.connections, history: setup.history,
+                                       releases: { try await TwoOrganizations.releases() })
+            await model.notifier.setRule(NotificationRule(shareLevel: 1), for: ownA.id, demo: false)
+            await model.refresh(ownA.id)
+            return model.notifier.posted.last
+        }
+        let two = try #require(try await refreshed("two"))
+        #expect(two.title == SeveralConnectionsSetup.iPads)
+        #expect(two.subtitle == "Organization A")
+
+        before.date = Date()
+        try setup.history.save(before, for: ownA.id)
+        try setup.connections.saved.delete(id: setup.b.id)
+        let one = try #require(try await refreshed("one"))
+        #expect(one.subtitle == nil)
+    }
+}
 }

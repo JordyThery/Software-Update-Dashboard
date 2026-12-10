@@ -69,7 +69,7 @@ final class DashboardModel {
     /// run failed. Its section says so, with Try Again; the others carry on.
     private(set) var connectionErrors: [UUID: String] = [:]
     /// The run of each connection being read, so its section’s Stop can end it.
-    @ObservationIgnored private var connectionRuns: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var connectionRuns: [UUID: Task<[UUID], Never>] = [:]
 
     struct ConnectionProgress: Equatable {
         var done: Int
@@ -137,23 +137,23 @@ final class DashboardModel {
     /// Loads the history, then waits for the connections in view to change:
     /// then starts over for those that changed (`connectionChanged`).
     private func followConnection() async {
-        var key = connections.viewKey
-        var keys = keysInView()
+        var key = followedKey
+        var keys = keysHeld()
         await loadHistory()
         await caches.load()
         while !Task.isCancelled {
             // a change made while loading counts too: wait only when there is none
-            if connections.viewKey == key {
+            if followedKey == key {
                 await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-                    withObservationTracking { _ = connections.viewKey } onChange: { done.resume() }
+                    withObservationTracking { _ = followedKey } onChange: { done.resume() }
                 }
                 // the change is told before it is made: read it on the next turn
                 await Task.yield()
                 continue
             }
-            key = connections.viewKey
+            key = followedKey
             let before = keys
-            keys = keysInView()
+            keys = keysHeld()
             connectionChanged(keeping: Set(before.filter { keys[$0.key] == $0.value }.keys))
             // the new connection’s first reads, now that nothing of the old one is left
             if firstReadsWanted { readFirstTime() }
@@ -162,10 +162,13 @@ final class DashboardModel {
         }
     }
 
-    /// Each connection in view’s key (`ConnectionsModel.key(for:)`), by its ID.
-    private func keysInView() -> [UUID: String] {
-        Dictionary(connections.connectionsInView.map { ($0.id, connections.key(for: $0)) }) { first, _ in first }
+    /// Each connection held’s key (`ConnectionsModel.key(for:)`), by its ID.
+    private func keysHeld() -> [UUID: String] {
+        Dictionary(connections.connectionsHeld.map { ($0.id, connections.key(for: $0)) }) { first, _ in first }
     }
+
+    /// Changes with the connections held or in view.
+    private var followedKey: String { connections.heldKey + "#" + connections.viewKey }
 
     // MARK: Tracked Blueprints
 
@@ -175,36 +178,52 @@ final class DashboardModel {
     /// The IDs of the connections in view, in their order.
     var connectionIDsInView: [UUID] { connections.connectionsInView.map(\.id) }
 
+    /// The IDs of the connections held: in view, and with “Refresh every
+    /// connection” every other one (`ConnectionsModel.connectionsHeld`).
+    var connectionIDsHeld: [UUID] { connections.connectionsHeld.map(\.id) }
+
+    /// The tracked Blueprints of every connection held, in the order of the
+    /// connections: what automatic refresh reads and the menu bar item shows.
+    var heldBlueprints: [TrackedBlueprint] {
+        _ = generation
+        let ids = connectionIDsHeld
+        if isDemo { return demoTracked ?? ids.flatMap { TrackedBlueprintList.demo(connectionID: $0) } }
+        return ids.flatMap { id in saved.filter { $0.connectionID == id } }
+    }
+
     private var isDemo: Bool { connections.demoChoice.isActive }
 
     /// The tracked Blueprints of the connections in view, in the order of
     /// the connections, then as tracked.
     var trackedBlueprints: [TrackedBlueprint] {
-        _ = generation
-        let ids = connectionIDsInView
-        if isDemo { return demoTracked ?? ids.flatMap { TrackedBlueprintList.demo(connectionID: $0) } }
-        return ids.flatMap { id in saved.filter { $0.connectionID == id } }
+        let ids = Set(connectionIDsInView)
+        return heldBlueprints.filter { ids.contains($0.connectionID) }
     }
 
-    /// The tracked Blueprints of one connection in view.
+    /// The tracked Blueprints of one connection held.
     func trackedBlueprints(of connectionID: UUID) -> [TrackedBlueprint] {
-        trackedBlueprints.filter { $0.connectionID == connectionID }
+        heldBlueprints.filter { $0.connectionID == connectionID }
     }
 
-    /// The key of the connection a tracked Blueprint reads (“none” when it isn’t in view).
+    /// The saved connections (Demo Mode’s own in Demo Mode).
+    var savedConnectionCount: Int {
+        isDemo ? connections.demoChoice.connections.count : connections.saved.records.count
+    }
+
+    /// The key of the connection a tracked Blueprint reads (“none” when it isn’t held).
     private func runKey(_ id: UUID) -> String {
         tracked(id).flatMap { connections.key(forID: $0.connectionID) } ?? "none"
     }
 
-    func tracked(_ id: UUID) -> TrackedBlueprint? { trackedBlueprints.first { $0.id == id } }
+    func tracked(_ id: UUID) -> TrackedBlueprint? { heldBlueprints.first { $0.id == id } }
 
     /// Several connections are in view (“All Connections”): the dashboard
     /// groups the tracked Blueprints by connection and names it.
     var showsSeveralConnections: Bool { connectionIDsInView.count > 1 }
 
-    /// A connection in view’s name, as the picker shows it.
+    /// A connection held’s name, as the picker shows it.
     func connectionName(_ id: UUID) -> String {
-        connections.connectionInView(id: id).map { ConnectionMenuText.name(of: $0) } ?? "Unknown Connection"
+        connections.connectionHeld(id: id).map { ConnectionMenuText.name(of: $0) } ?? "Unknown Connection"
     }
 
     /// The connection in view a tracked Blueprint reads; nil when it isn’t in view.
@@ -236,7 +255,7 @@ final class DashboardModel {
         guard canChangeTracked else { return }
         let history = history
         if isDemo {
-            demoTracked = trackedBlueprints.filter { $0.id != id }
+            demoTracked = heldBlueprints.filter { $0.id != id }
             generation += 1
         } else {
             saved.removeAll { $0.id == id }
@@ -279,7 +298,7 @@ final class DashboardModel {
     private func change(_ id: UUID, _ edit: (inout TrackedBlueprint) -> Void) {
         guard canChangeTracked else { return }
         if isDemo {
-            var list = trackedBlueprints
+            var list = heldBlueprints
             guard let index = list.firstIndex(where: { $0.id == id }) else { return }
             edit(&list[index])
             demoTracked = list
@@ -407,12 +426,12 @@ final class DashboardModel {
             newestSnapshots = [:]
             return
         }
-        let key = connections.viewKey
-        let ids = trackedBlueprints.map(\.id)
+        let key = followedKey
+        let ids = heldBlueprints.map(\.id)
         let loaded = await Task.detached(priority: .utility) {
             ids.map { id in (id, history.entries(for: id), history.latest(for: id)) }
         }.value
-        guard connections.viewKey == key else { return }
+        guard followedKey == key else { return }
         for (id, entries, newest) in loaded where results[id] == nil {
             historyEntries[id] = entries
             newestSnapshots[id] = newest
@@ -446,70 +465,82 @@ final class DashboardModel {
     /// Every tracked Blueprint, each connection’s one after another (up to
     /// `connectionsAtATime` connections at once), then the content caches.
     func refreshAll() async {
-        await readConnections(onlyUnread: false)
+        await readConnections(connectionIDsInView, onlyUnread: false)
         if !Task.isCancelled { await caches.sweep() }
+    }
+
+    /// Reads these connections’ tracked Blueprints (automatic refresh: every
+    /// connection held), up to `connectionsAtATime` at a time; the Blueprints
+    /// actually read.
+    @discardableResult
+    func read(connections ids: [UUID]) async -> [UUID] {
+        await readConnections(ids, onlyUnread: false)
     }
 
     /// Reads the connections in view, up to `connectionsAtATime` at a time.
     /// `onlyUnread`: the first reads, which skip a Blueprint already read
     /// or whose read was stopped.
-    private func readConnections(onlyUnread: Bool) async {
-        var pending = connectionIDsInView.filter { !trackedBlueprints(of: $0).isEmpty }[...]
-        await withTaskGroup(of: Void.self) { group in
+    @discardableResult
+    private func readConnections(_ ids: [UUID], onlyUnread: Bool) async -> [UUID] {
+        var pending = ids.filter { !trackedBlueprints(of: $0).isEmpty }[...]
+        return await withTaskGroup(of: [UUID].self) { group in
+            var read: [UUID] = []
             var going = 0
             while !pending.isEmpty || going > 0 {
                 while going < Self.connectionsAtATime, !Task.isCancelled, let id = pending.popFirst() {
                     group.addTask { await self.readConnection(id, onlyUnread: onlyUnread) }
                     going += 1
                 }
-                guard going > 0 else { break }
-                await group.next()
+                guard going > 0, let done = await group.next() else { break }
+                read += done
                 going -= 1
             }
+            return read
         }
     }
 
     /// One connection’s Blueprints, one after another, as its own run (its
     /// section’s Stop ends it). A run already going for it is waited for instead.
-    private func readConnection(_ id: UUID, onlyUnread: Bool) async {
+    private func readConnection(_ id: UUID, onlyUnread: Bool) async -> [UUID] {
         if let going = connectionRuns[id] {
-            await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
-            return
+            return await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
         }
         let task = Task { await self.readBlueprints(of: id, onlyUnread: onlyUnread) }
         connectionRuns[id] = task
         updateReadingAll()
-        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        let read = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
         if connectionRuns[id] == task { connectionRuns[id] = nil }
         updateReadingAll()
+        return read
     }
 
-    private func readBlueprints(of id: UUID, onlyUnread: Bool) async {
-        guard let key = connections.key(forID: id) else { return }
+    private func readBlueprints(of id: UUID, onlyUnread: Bool) async -> [UUID] {
+        guard let key = connections.key(forID: id) else { return [] }
         let list = trackedBlueprints(of: id).map(\.id)
         connectionErrors[id] = nil
         connectionProgress[id] = ConnectionProgress(done: 0, total: list.count)
-        var attempted = 0
+        var attempted: [UUID] = []
         var failures: [String] = []
         for (index, trackedID) in list.enumerated() {
             guard !Task.isCancelled, connections.key(forID: id) == key else { break }
             if !onlyUnread || (results[trackedID] == nil && errors[trackedID] != Self.stopped) {
                 await refresh(trackedID)
-                attempted += 1
+                attempted.append(trackedID)
                 if let error = errors[trackedID], error != Self.stopped { failures.append(error) }
             }
             if connections.key(forID: id) == key { connectionProgress[id] = ConnectionProgress(done: index + 1, total: list.count) }
         }
-        guard connections.key(forID: id) == key else { return }
+        guard connections.key(forID: id) == key else { return attempted }
         connectionProgress[id] = nil
         // every Blueprint failed: the connection itself couldn’t be read (sign-in, permission, network)
-        if attempted > 0 && failures.count == attempted && !Task.isCancelled { connectionErrors[id] = failures[0] }
+        if !attempted.isEmpty && failures.count == attempted.count && !Task.isCancelled { connectionErrors[id] = failures[0] }
+        return attempted
     }
 
     /// Reads one connection’s Blueprints again (its section’s Refresh or Try Again).
     func startRefresh(connection id: UUID) {
-        guard connectionRuns[id] == nil, connections.connectionInView(id: id) != nil else { return }
-        Task { await readConnection(id, onlyUnread: false) }
+        guard connectionRuns[id] == nil, connections.connectionHeld(id: id) != nil else { return }
+        Task { _ = await readConnection(id, onlyUnread: false) }
     }
 
     /// Stops the reading of one connection; the others carry on, and what was read stays.
@@ -551,7 +582,7 @@ final class DashboardModel {
         firstReads?.task.cancel()
         let token = UUID()
         let task = Task { [weak self] in
-            if let self, self.connections.viewKey == key { await self.readConnections(onlyUnread: true) }
+            if let self, self.connections.viewKey == key { await self.readConnections(self.connectionIDsInView, onlyUnread: true) }
             if self?.firstReads?.token == token {
                 self?.firstReads = nil
                 self?.updateReadingAll()
@@ -562,11 +593,18 @@ final class DashboardModel {
     }
 
     /// Refresh All, run by the model so Stop (`stopReadingAll`) can end it.
-    func startRefreshAll() {
+    /// `everyHeld`: the menu bar item’s, which reads what it shows (every
+    /// connection held), then the content caches.
+    func startRefreshAll(everyHeld: Bool = false) {
         guard refreshAllRun == nil else { return }
         let token = UUID()
         let task = Task { [weak self] in
-            await self?.refreshAll()
+            if everyHeld, let self {
+                await self.read(connections: self.connectionIDsHeld)
+                if !Task.isCancelled { await self.caches.sweep() }
+            } else {
+                await self?.refreshAll()
+            }
             if self?.refreshAllRun?.token == token {
                 self?.refreshAllRun = nil
                 self?.updateReadingAll()
@@ -711,9 +749,13 @@ final class DashboardModel {
             previousSnapshots[id] = previous
             // what changed since the refresh before (this session’s, else the history’s): never on the first
             let before = results[id]?.devices ?? previous?.devices
-            notifier.post(RefreshNotices.between(previous: before, current: result.devices, rule: notifier.rule(for: id, demo: isDemo),
-                                                 name: tracked.blueprintName),
-                          demo: isDemo)
+            var notices = RefreshNotices.between(previous: before, current: result.devices, rule: notifier.rule(for: id, demo: isDemo),
+                                                 name: tracked.blueprintName)
+            // with two or more connections, which organization’s Blueprint it is
+            if savedConnectionCount >= 2 {
+                for index in notices.indices { notices[index].subtitle = connectionName(tracked.connectionID) }
+            }
+            notifier.post(notices, demo: isDemo)
             results[id] = result
         } catch is CancellationError {
             if isCurrent(id, key: key) { errors[id] = Self.stopped }
@@ -1004,8 +1046,8 @@ final class DashboardModel {
     func connectionChanged(keeping kept: Set<UUID> = []) {
         caches.connectionChanged()
         // the Blueprints whose results stay: still in view, on a connection that didn’t change
-        let staying = Set(trackedBlueprints.filter { kept.contains($0.connectionID) }.map(\.id))
-        let keys = Set(keysInView().values)
+        let staying = Set(heldBlueprints.filter { kept.contains($0.connectionID) }.map(\.id))
+        let keys = Set(keysHeld().values)
         // the reads and Inspects of the connections that left end now; their results would be dropped anyway
         for run in running.values where !keys.contains(run.key) { run.task.cancel() }
         for run in inspectRuns.values where !keys.contains(run.key) { run.task.cancel() }
@@ -1034,9 +1076,34 @@ final class DashboardModel {
         connections.demo.appleReleaseServer.isUnreachable = false
         connections.demoServerTimeZone = nil
         notifier.demoNotificationsOff = false
-        // a Blueprint that stays stays open; anything else goes back to the Overview
-        if case .blueprint(let id) = selection, staying.contains(id) { return }
+        // a Blueprint that stays in view stays open (or one the menu bar asked
+        // for, now in view); anything else goes back to the Overview
+        let inView = Set(trackedBlueprints.map(\.id))
+        if let wanted = selectAfterChange, inView.contains(wanted) {
+            selectAfterChange = nil
+            selection = .blueprint(wanted)
+            return
+        }
+        if case .blueprint(let id) = selection, staying.contains(id), inView.contains(id) { return }
         selection = .overview
+    }
+
+    /// A Blueprint the menu bar item opened on a connection the window
+    /// didn’t show: selected once the window shows that connection.
+    @ObservationIgnored private var selectAfterChange: UUID?
+
+    /// Opens a tracked Blueprint in the window (the menu bar item): when
+    /// the window doesn’t show its connection, the window switches to it.
+    func show(trackedID id: UUID) {
+        guard let tracked = tracked(id) else { return }
+        if trackedBlueprints.contains(where: { $0.id == id }) {
+            selection = .blueprint(id)
+            return
+        }
+        guard !isDemo else { return }
+        selectAfterChange = id
+        connections.allChoice.isChosen = false
+        connections.activeID = tracked.connectionID
     }
 }
 

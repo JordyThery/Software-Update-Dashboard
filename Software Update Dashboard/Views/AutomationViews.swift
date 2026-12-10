@@ -63,7 +63,14 @@ struct AutomationSettingsSections: View {
                     Text(hours == 0 ? "Off" : hours == 1 ? "Every hour" : "Every \(hours) hours").tag(hours)
                 }
             }
-            Text("Reads every tracked Blueprint of the connection in use, one after another, and keeps each refresh in its history. "
+            Picker("Refresh", selection: Binding(get: { automation.model.connections.readsEveryConnection },
+                                                 set: { automation.model.connections.readsEveryConnection = $0 })) {
+                Text("The connection in use").tag(false)
+                Text("Every connection").tag(true)
+            }
+            Text("Reads every tracked Blueprint of the connection in use (with All Connections, of every connection in the window), "
+                 + "or of every connection, also those the window doesn’t show. A connection’s Blueprints are read one after another, "
+                 + "up to three connections at a time, and each refresh is kept in its history. The menu bar item shows the same Blueprints. "
                  + "A refresh that fails keeps the previous one and is tried again at the next interval.")
                 .font(.callout).foregroundStyle(.secondary)
         }
@@ -134,13 +141,41 @@ struct MenuBarContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if model.trackedBlueprints.isEmpty {
-                Text(model.connectionID == nil ? "No connection" : "No tracked Blueprints").foregroundStyle(.secondary)
+            if model.heldBlueprints.isEmpty {
+                Text(model.connectionIDsHeld.isEmpty ? "No connection" : "No tracked Blueprints").foregroundStyle(.secondary)
             }
-            ForEach(model.trackedBlueprints) { tracked in
+            // with several connections, each one’s Blueprints under its name
+            ForEach(model.connectionIDsHeld, id: \.self) { id in
+                let tracked = model.trackedBlueprints(of: id)
+                if model.connectionIDsHeld.count > 1 && !tracked.isEmpty {
+                    Text(model.connectionName(id))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ForEach(tracked) { tracked in row(tracked) }
+            }
+            if automation.isOn {
+                Text(AutomationLine.text(automation)).font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            HStack {
+                Button("Refresh All") { model.startRefreshAll(everyHeld: true) }
+                    .disabled(model.heldBlueprints.isEmpty || !model.refreshing.isEmpty)
+                Spacer()
+                Button("Open Window") { open() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    private func row(_ tracked: TrackedBlueprint) -> some View {
                 let percent = model.latestCounts(tracked.id)?.counts.percentOnTarget
-                Button {
-                    model.selection = .blueprint(tracked.id)
+                return Button {
+                    model.show(trackedID: tracked.id)
                     open()
                 } label: {
                     HStack(spacing: 8) {
@@ -160,21 +195,6 @@ struct MenuBarContent: View {
                 .onHover { hovered = $0 ? tracked.id : (hovered == tracked.id ? nil : hovered) }
                 .accessibilityLabel("\(tracked.blueprintName), \(percent.map { "\($0.formatted()) percent on target" } ?? "not read yet")"
                                     + (model.refreshing.contains(tracked.id) ? ", refreshing" : ""))
-            }
-            if automation.isOn {
-                Text(AutomationLine.text(automation)).font(.caption).foregroundStyle(.secondary)
-            }
-            Divider()
-            HStack {
-                Button("Refresh All") { model.startRefreshAll() }
-                    .disabled(model.trackedBlueprints.isEmpty || !model.refreshing.isEmpty)
-                Spacer()
-                Button("Open Window") { open() }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(12)
-        .frame(width: 300)
     }
 
     private func open() {

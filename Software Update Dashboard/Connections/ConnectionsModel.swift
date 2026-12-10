@@ -16,6 +16,9 @@ final class ConnectionsModel {
     nonisolated static let connectionsKey = "connections"
     nonisolated static let activeKey = "activeConnectionID"
     nonisolated static let demoModeKey = "demoMode"
+    /// What automatic refresh and the menu bar item read: `every` saved
+    /// connection, or (anything else) the connection in use.
+    nonisolated static let autoRefreshConnectionsKey = "autoRefreshConnections"
     /// The Platform API permissions the app asks for, all read only.
     nonisolated static let permissions = [
         JamfPlatform.Permission.blueprintsRead, JamfPlatform.Permission.devicesRead,
@@ -38,6 +41,14 @@ final class ConnectionsModel {
         didSet { defaults.set(activeID?.uuidString, forKey: Self.activeKey) }
     }
 
+    /// Settings › Automation: automatic refresh and the menu bar item read
+    /// every connection, also those the window doesn’t show; otherwise what
+    /// the window shows (the connection in use, or All Connections).
+    /// Saved under `autoRefreshConnections`.
+    var readsEveryConnection: Bool {
+        didSet { defaults.set(readsEveryConnection ? "every" : "inUse", forKey: Self.autoRefreshConnectionsKey) }
+    }
+
     @ObservationIgnored let defaults: UserDefaults
     @ObservationIgnored private let session: URLSession
 
@@ -48,6 +59,7 @@ final class ConnectionsModel {
         self.activityLog = activityLog
         self.demo = demo
         demoChoice = DemoConnectionChoice(mode: demo, connections: [.demoJamfPlatform])
+        readsEveryConnection = defaults.string(forKey: Self.autoRefreshConnectionsKey) == "every"
         // Under tests the saved connections are never reached: every request
         // for them, sign-in and Test Connection included, is refused and
         // written down for the release check (demo connections are unaffected).
@@ -140,6 +152,25 @@ final class ConnectionsModel {
         connectionsInView.first { $0.id == id }
     }
 
+    /// The connections the dashboard holds: those in view, and with
+    /// `readsEveryConnection` every other one too (read by automatic refresh
+    /// and shown in the menu bar item, not in the window).
+    var connectionsHeld: [Connection] {
+        guard readsEveryConnection else { return connectionsInView }
+        return demoChoice.isActive ? demoChoice.connections : saved.records.map(\.connection)
+    }
+
+    /// A connection held by its ID; nil for any other.
+    func connectionHeld(id: UUID) -> Connection? {
+        connectionsHeld.first { $0.id == id }
+    }
+
+    /// Changes whenever a connection held does, or the connections held.
+    var heldKey: String {
+        let keys = connectionsHeld.map(key(for:))
+        return keys.isEmpty ? "none" : keys.joined(separator: "|")
+    }
+
     private func isDemoConnection(_ id: UUID) -> Bool {
         demoChoice.isActive && demoChoice.connections.contains { $0.id == id }
     }
@@ -159,9 +190,9 @@ final class ConnectionsModel {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.joined(separator: " ")
     }
 
-    /// The key of a connection in view; nil when it isn’t in view.
+    /// The key of a connection held; nil for any other.
     func key(forID id: UUID) -> String? {
-        connectionInView(id: id).map(key(for:))
+        connectionHeld(id: id).map(key(for:))
     }
 
     /// Changes whenever a connection in view does, or the connections in view.
@@ -264,9 +295,9 @@ final class ConnectionsModel {
         return try client(for: id)
     }
 
-    /// A read-only client for a connection in view; nil for any other.
+    /// A read-only client for a connection held; nil for any other.
     func client(for id: UUID) throws -> JamfPlatform.Client? {
-        guard let connection = connectionInView(id: id) else { return nil }
+        guard let connection = connectionHeld(id: id) else { return nil }
         if isDemoConnection(id) {
             guard let source = demo.source(for: connection) else { return nil }
             let recorder = RequestRecorder(session: source.session, log: activityLog, service: connection.service.displayName,

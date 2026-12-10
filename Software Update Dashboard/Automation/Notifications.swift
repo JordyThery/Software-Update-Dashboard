@@ -18,6 +18,8 @@ nonisolated struct NotificationRule: Codable, Hashable, Sendable {
 nonisolated struct RefreshNotice: Hashable, Sendable {
     var title: String
     var body: String
+    /// The connection’s name, when two or more connections are saved.
+    var subtitle: String? = nil
 }
 
 /// What changed between two refreshes of a tracked Blueprint. Only a change
@@ -103,6 +105,7 @@ final class Notifier {
         guard !TestRun.isActive else { return }
         let content = UNMutableNotificationContent()
         content.title = notice.title
+        if let subtitle = notice.subtitle { content.subtitle = subtitle }
         content.body = notice.body
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
@@ -179,7 +182,8 @@ final class Notifier {
             posted.append(notice)
             if posted.count > Self.postedKept { posted.removeFirst(posted.count - Self.postedKept) }
             if demo {
-                activityLog.recordAction("Demo Mode, notification not sent: \(notice.title)", note: notice.body)
+                activityLog.recordAction("Demo Mode, notification not sent: \(notice.title)" + (notice.subtitle.map { " (\($0))" } ?? ""),
+                                         note: notice.body)
             } else {
                 deliver(notice)
             }
