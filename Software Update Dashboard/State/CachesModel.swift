@@ -126,7 +126,15 @@ final class CachesModel {
         let archive = archive
         let serverTimeZone = targetID.map(connections.serverTimeZone(for:)) ?? connections.serverTimeZone
         do {
-            guard let id = targetID, let client = try connections.client(for: id) else { throw RefreshError("No connection in use.") }
+            guard let id = targetID else { throw RefreshError(ConnectionsModel.noConnectionInUse) }
+            let client: JamfPlatform.Client
+            if connectionID != nil {
+                // another connection’s caches: say which connection is missing
+                client = try connections.client(for: id, missing: "these content caches")
+            } else {
+                guard let made = try connections.client(for: id) else { throw RefreshError(ConnectionsModel.noConnectionInUse) }
+                client = made
+            }
             var sweep = ContentCacheRules.Sweep(client: client)
             sweep.serverTimeZone = serverTimeZone
             let known: [String: String]

@@ -309,6 +309,27 @@ final class ConnectionsModel {
         return try client(for: record, typedSecret: nil)
     }
 
+    /// A client for a Blueprint’s, device’s or caches’ own connection
+    /// (`what`: “this Blueprint”): when that connection was removed or has no
+    /// saved secret, says so, never “No connection in use.” (another one may
+    /// well be in use). A Keychain that refuses keeps its own message.
+    func client(for id: UUID, missing what: String) throws -> JamfPlatform.Client {
+        do {
+            if let client = try client(for: id) { return client }
+        } catch is MissingSecretError {
+            throw RefreshError(Self.missingConnection(what))
+        }
+        throw RefreshError(Self.missingConnection(what))
+    }
+
+    /// “The connection for this Blueprint was removed or isn’t complete. …”
+    nonisolated static func missingConnection(_ what: String) -> String {
+        "The connection for \(what) was removed or isn’t complete. Check Settings › Connections."
+    }
+
+    /// What is said where the connection in use is meant and there is none.
+    nonisolated static let noConnectionInUse = "No connection in use."
+
     /// Unit tests only: the session saved connections are read through
     /// instead of the one that refuses them (JTKit’s `MockServer`).
     @ObservationIgnored var testSession: URLSession?

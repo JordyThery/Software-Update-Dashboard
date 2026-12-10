@@ -841,4 +841,58 @@ struct CachesPerConnectionTests {
         #expect(model.cachesModel(for: setup.b.id).latest != nil)
     }
 }
+
+@Suite("Several connections: which connection is missing")
+@MainActor
+struct MissingConnectionTests {
+    static let blueprintMissing = "The connection for this Blueprint was removed or isn’t complete. Check Settings › Connections."
+
+    @Test("A Blueprint whose own connection has no secret says so, while another connection is in use and is read")
+    func blueprintConnectionIncomplete() async throws {
+        let setup = try await SeveralConnectionsSetup("missing-secret")
+        // B saved again without its secret
+        try setup.connections.saved.delete(id: setup.b.id)
+        try setup.connections.saved.save(AppConnection(connection: setup.b))
+        setup.connections.allChoice.isChosen = true
+        await eventually("both in view") { setup.model.showsSeveralConnections }
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        await setup.model.refreshAll()
+        #expect(setup.model.errors[ownB.id] == Self.blueprintMissing)
+        #expect(setup.model.connectionErrors[setup.b.id] == Self.blueprintMissing)
+        #expect(setup.model.results[ownA.id] != nil && setup.model.errors[ownA.id] == nil)
+        #expect(setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+    }
+
+    @Test("A device whose connection was removed names that; with none given and no connection in use, “No connection in use.”")
+    func device() async throws {
+        let setup = try await SeveralConnectionsSetup("missing-device")
+        let removed = UUID()
+        do {
+            _ = try await setup.model.statusItems(managementID: "MGMT-1", isComputer: true, connectionID: removed)
+            Issue.record("No error for a removed connection")
+        } catch {
+            #expect(error.localizedDescription == "The connection for this device was removed or isn’t complete. Check Settings › Connections.")
+        }
+
+        // no connection at all: the connection in use is meant, and there is none
+        let empty = DashboardModel(connections: ConnectionsModel.preview(defaults: TestFiles.defaults("missing-none")),
+                                   history: StatusHistory(folder: TestFiles.folder("missing-none")))
+        do {
+            _ = try await empty.statusItems(managementID: "MGMT-1", isComputer: true)
+            Issue.record("No error without a connection in use")
+        } catch {
+            #expect(error.localizedDescription == "No connection in use.")
+        }
+    }
+
+    @Test("Another connection’s content caches name what is missing; the connection in use’s keep “No connection in use.”")
+    func caches() async throws {
+        let setup = try await SeveralConnectionsSetup("missing-caches")
+        let other = CachesModel(connections: setup.connections, connectionID: UUID())
+        await other.sweep()
+        #expect(other.error == "The connection for these content caches was removed or isn’t complete. Check Settings › Connections.")
+        #expect(ConnectionsModel.noConnectionInUse == "No connection in use.")
+    }
+}
 }

@@ -759,7 +759,7 @@ final class DashboardModel {
         let history = history
         let isDemo = isDemo
         do {
-            guard let client = try connections.client(for: tracked.connectionID) else { throw RefreshError("No connection in use.") }
+            let client = try connections.client(for: tracked.connectionID, missing: "this Blueprint")
             let catalog = await appleReleases()
             // stopped while Apple’s data was read: a stop, not unreachable data
             try Task.checkCancellation()
@@ -923,7 +923,9 @@ final class DashboardModel {
         guard let managementID, !managementID.isEmpty else {
             throw RefreshError("The device has no management ID in Jamf Pro, so its status report can’t be read.")
         }
-        guard let connectionID, let client = try connections.client(for: connectionID) else { throw RefreshError("No connection in use.") }
+        // none given: the connection in use was meant, and there is none
+        guard let connectionID else { throw RefreshError(ConnectionsModel.noConnectionInUse) }
+        let client = try connections.client(for: connectionID, missing: "this device")
         let items = try await client.statusItems(managementID: managementID, kind: isComputer ? .computer : .mobileDevice) ?? []
         return items.sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
     }
@@ -1135,7 +1137,7 @@ final class DashboardModel {
         guard let result = results[id] else { return }
         do {
             let connectionID = result.tracked.connectionID
-            guard let client = try connections.client(for: connectionID) else { throw RefreshError("No connection in use.") }
+            let client = try connections.client(for: connectionID, missing: "this Blueprint")
             let catalog = await appleReleases()
             let context = InspectContext(blueprintID: result.tracked.blueprintID, blueprintName: result.blueprintName,
                                          target: nil, since: result.blueprintChanged, blueprintChanged: result.blueprintChanged,
