@@ -190,8 +190,33 @@ struct SidebarView: View {
             Label("Content Caches", systemImage: "server.rack")
                 .badge(model.caches.latest.map { $0.caches.count } ?? 0)
                 .tag(DashboardModel.Selection.caches)
-            Section("Tracked Blueprints") {
-                ForEach(model.trackedBlueprints) { tracked in
+            if model.showsSeveralConnections {
+                // All Connections: under each connection’s name, so Blueprints of the same name stay apart
+                ForEach(model.connectionIDsInView, id: \.self) { id in
+                    let tracked = model.trackedBlueprints(of: id)
+                    if !tracked.isEmpty {
+                        Section(model.connectionName(id)) { rows(tracked) }
+                    }
+                }
+            } else {
+                Section("Tracked Blueprints") { rows(model.trackedBlueprints) }
+            }
+        }
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    sheet = .track
+                } label: {
+                    Label("Track a Blueprint…", systemImage: "plus")
+                }
+                .disabled(model.connectionIDsInView.isEmpty || model.connections.demoChoice.isActive || !model.canChangeTracked)
+                .help(model.connections.demoChoice.isActive ? "Demo Mode has its own sample Blueprints." : "Track a Blueprint with a software update")
+            }
+        }
+    }
+
+    private func rows(_ list: [TrackedBlueprint]) -> some View {
+                ForEach(list) { tracked in
                     Label(tracked.blueprintName, systemImage: "square.stack.3d.up")
                         .badge(model.latestCounts(tracked.id).map { Text($0.counts.percentText) })
                         .tag(DashboardModel.Selection.blueprint(tracked.id))
@@ -208,19 +233,6 @@ struct SidebarView: View {
                                 .disabled(!model.canChangeTracked)
                         }
                 }
-            }
-        }
-        .toolbar {
-            ToolbarItem {
-                Button {
-                    sheet = .track
-                } label: {
-                    Label("Track a Blueprint…", systemImage: "plus")
-                }
-                .disabled(model.connectionID == nil || model.connections.demoChoice.isActive || !model.canChangeTracked)
-                .help(model.connections.demoChoice.isActive ? "Demo Mode has its own sample Blueprints." : "Track a Blueprint with a software update")
-            }
-        }
     }
 }
 

@@ -314,3 +314,110 @@ struct OneConnectionUnchangedTests {
         #expect(setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
     }
 }
+
+@Suite("Several connections, step 2: All Connections", .serialized)
+@MainActor
+struct AllConnectionsTests {
+    @Test("All Connections needs two connections, isn’t saved, and leaves the connection in use as it was")
+    func choice() async throws {
+        let setup = try await SeveralConnectionsSetup("all-choice")
+        let connections = setup.connections
+        #expect(connections.allChoice.title == "All Connections")
+        #expect(connections.role().all === connections.allChoice)
+        let keysBefore = Set(connections.defaults.dictionaryRepresentation().keys)
+        connections.allChoice.isChosen = true
+        #expect(connections.usesAll)
+        #expect(connections.connectionsInView.map(\.id) == [setup.a.id, setup.b.id])
+        #expect(connections.activeID == setup.a.id)
+        #expect(connections.defaults.string(forKey: ConnectionsModel.activeKey) == setup.a.id.uuidString)
+        // nothing saved for it
+        #expect(Set(connections.defaults.dictionaryRepresentation().keys) == keysBefore)
+
+        // with one connection left, it isn’t in effect
+        try connections.saved.delete(id: setup.b.id)
+        #expect(!connections.usesAll)
+        #expect(connections.connectionsInView.map(\.id) == [setup.a.id])
+    }
+
+    @Test("Every connection’s Blueprints, each read from its own Jamf; same Blueprint, separate results and history")
+    func readsEach() async throws {
+        let setup = try await SeveralConnectionsSetup("all-reads")
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        setup.connections.allChoice.isChosen = true
+        await eventually("both connections in view") { model.showsSeveralConnections }
+        #expect(model.trackedBlueprints.map(\.id) == [ownA.id, ownB.id])
+        #expect(model.trackedBlueprints(of: setup.b.id).map(\.id) == [ownB.id])
+        #expect(model.connectionName(of: ownB.id) == "Organization B")
+        // the same Blueprint ID on both, tracked on each
+        #expect(model.isTracked(blueprintID: ownA.blueprintID, connectionID: setup.a.id))
+        #expect(model.isTracked(blueprintID: ownA.blueprintID, connectionID: setup.b.id))
+
+        await model.refresh(ownA.id)
+        let readA = setup.organizations.requests(to: TwoOrganizations.hostB).count
+        #expect(readA == 0)
+        await model.refresh(ownB.id)
+        #expect(model.results[ownA.id] != nil && model.results[ownB.id] != nil)
+        #expect(!setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+        #expect(setup.history.entries(for: ownA.id).count == 1)
+        #expect(setup.history.entries(for: ownB.id).count == 1)
+
+        // the summaries add up per connection, never across
+        let summary = model.summary(of: setup.a.id)
+        let counts = try #require(model.results[ownA.id]?.counts)
+        #expect(summary.blueprints == 1 && summary.onTarget == counts[.onTarget] && summary.updatable == counts.updatable)
+        #expect(model.acrossConnections.hasPrefix("2 connections · "))
+    }
+
+    @Test("Leaving All for one of its connections keeps what was read for it and its open Blueprint; the other’s goes")
+    func backToOne() async throws {
+        let setup = try await SeveralConnectionsSetup("all-back")
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        setup.connections.allChoice.isChosen = true
+        await eventually("both in view") { model.showsSeveralConnections }
+        await model.refresh(ownA.id)
+        await model.refresh(ownB.id)
+        model.selection = .blueprint(ownA.id)
+
+        // choosing Organization A in the picker: All ends, A stays in use
+        setup.connections.allChoice.isChosen = false
+        await eventually("only A in view") { !model.showsSeveralConnections }
+        await eventually("B’s results are gone") { model.results[ownB.id] == nil }
+        #expect(model.results[ownA.id] != nil)
+        #expect(model.selection == .blueprint(ownA.id))
+    }
+
+    @Test("Track a Blueprint on another connection in view; a Blueprint already tracked there isn’t added twice")
+    func trackOnConnection() async throws {
+        let setup = try await SeveralConnectionsSetup("all-track", tracked: [(0, SeveralConnectionsSetup.iPads)])
+        let model = setup.model
+        setup.connections.allChoice.isChosen = true
+        await eventually("both in view") { model.showsSeveralConnections }
+        let id = TwoOrganizations.outside(DemoSoftwareUpdate.macBlueprintID)
+        model.add(TrackedBlueprint(connectionID: setup.b.id, blueprintID: id, blueprintName: SeveralConnectionsSetup.macs))
+        #expect(model.trackedBlueprints(of: setup.b.id).map(\.blueprintName) == [SeveralConnectionsSetup.macs])
+        model.add(TrackedBlueprint(connectionID: setup.b.id, blueprintID: id, blueprintName: SeveralConnectionsSetup.macs))
+        #expect(model.trackedBlueprints(of: setup.b.id).count == 1)
+        // a connection not in view: nothing is added
+        let other = UUID()
+        model.add(TrackedBlueprint(connectionID: other, blueprintID: id, blueprintName: "Elsewhere"))
+        #expect(TrackedBlueprintList.load(from: setup.defaults).allSatisfy { $0.connectionID != other })
+        // saved under the same key, with its own connection
+        #expect(TrackedBlueprintList.load(from: setup.defaults).contains { $0.connectionID == setup.b.id && $0.blueprintID == id })
+    }
+
+    @Test("The section line: Blueprints, on target, past the deadline, failures; the line across counts Blueprints needing attention")
+    func summaryText() {
+        let none = ConnectionSummary([])
+        #expect(none.line == "No tracked Blueprints")
+        let unread = ConnectionSummary([.init(), .init()])
+        #expect(unread.line == "2 Blueprints · not read yet")
+        let failed = ConnectionSummary([.init(failed: true)])
+        #expect(failed.line == "1 Blueprint · not read yet · 1 refresh failed")
+        #expect(ConnectionSummary.across([none, unread]) == "2 connections · no Blueprint needs attention")
+        #expect(ConnectionSummary.across([failed, unread]) == "2 connections · no Blueprint needs attention · 1 connection couldn’t be read")
+    }
+}

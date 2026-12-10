@@ -20,14 +20,24 @@ struct OverviewView: View {
                         .disabled(model.connections.demoChoice.isActive)
                         .help(model.connections.demoChoice.isActive ? "Demo Mode has its own sample Blueprints." : "Track a Blueprint with a software update")
                 }
-            } else {
+            } else if model.showsSeveralConnections {
+                // All Connections: a section per connection, in the order of the saved connections
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], spacing: 16) {
-                        ForEach(model.trackedBlueprints) { tracked in
-                            BlueprintCard(model: model, tracked: tracked)
+                    VStack(alignment: .leading, spacing: 28) {
+                        Text(model.acrossConnections)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                        ForEach(model.connectionIDsInView, id: \.self) { id in
+                            ConnectionSection(model: model, connectionID: id)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(20)
+                }
+            } else {
+                ScrollView {
+                    BlueprintCards(model: model, tracked: model.trackedBlueprints)
+                        .padding(20)
                 }
             }
         }
@@ -61,6 +71,51 @@ struct OverviewView: View {
         // runs it (and again after a switch of connection), so leaving the
         // Overview never stops it (Stop Refresh does)
         .onAppear { model.readFirstTime() }
+    }
+}
+
+/// Tracked Blueprints as cards.
+struct BlueprintCards: View {
+    let model: DashboardModel
+    let tracked: [TrackedBlueprint]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 16)], spacing: 16) {
+            ForEach(tracked) { tracked in
+                BlueprintCard(model: model, tracked: tracked)
+            }
+        }
+    }
+}
+
+/// One connection with “All Connections”: its name, what its Blueprints
+/// add up to, and their cards.
+struct ConnectionSection: View {
+    let model: DashboardModel
+    let connectionID: UUID
+
+    var body: some View {
+        let summary = model.summary(of: connectionID)
+        let tracked = model.trackedBlueprints(of: connectionID)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(model.connectionName(connectionID), systemImage: "building.2")
+                    .font(.title3.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 0) {
+                    Text(summary.line)
+                    if let date = summary.oldestRead {
+                        Text(" · Read \(date.formatted(.relative(presentation: .named)))")
+                    }
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
+            }
+            if !tracked.isEmpty {
+                BlueprintCards(model: model, tracked: tracked)
+            }
+        }
     }
 }
 

@@ -28,6 +28,9 @@ final class ConnectionsModel {
     /// When the demo servers started: Demo Mode’s content cache history is measured from it.
     let demoStarted = Date()
     let demoChoice: DemoConnectionChoice
+    /// “All Connections” in the picker and the Connection menu: for this
+    /// session only, never saved (JTKit’s `AllConnectionsChoice`).
+    let allChoice = AllConnectionsChoice(title: "All Connections")
     let waits = RequestWaits()
 
     /// The connection chosen in the picker; remembered across launches.
@@ -101,7 +104,14 @@ final class ConnectionsModel {
     // MARK: The connection in use
 
     func role() -> ConnectionRole {
-        .active(selection: Binding(get: { self.activeID }, set: { self.activeID = $0 }), demo: demoChoice)
+        ConnectionRole("Active connection", useTitle: "Use This Connection",
+                       selection: Binding(get: { self.activeID }, set: { self.activeID = $0 }), all: allChoice, demo: demoChoice)
+    }
+
+    /// “All Connections” is in effect: chosen, with two or more connections
+    /// (the demo ones in Demo Mode).
+    var usesAll: Bool {
+        demoChoice.isActive ? demoChoice.usesAll : allChoice.isInEffect(connectionCount: saved.records.count)
     }
 
     /// The demo connection when demo mode is on, else the chosen saved one.
@@ -116,10 +126,12 @@ final class ConnectionsModel {
 
     // MARK: The connections in view
 
-    /// The connections the dashboard shows: the connection in use (the demo
-    /// one in Demo Mode).
+    /// The connections the dashboard shows: every saved one, in their order,
+    /// with “All Connections”; otherwise the connection in use (the demo ones
+    /// in Demo Mode).
     var connectionsInView: [Connection] {
         if demoChoice.isActive { return demoChoice.inUse }
+        if usesAll { return saved.records.map(\.connection) }
         return activeRecord.map { [$0.connection] } ?? []
     }
 

@@ -182,12 +182,32 @@ final class DashboardModel {
 
     func tracked(_ id: UUID) -> TrackedBlueprint? { trackedBlueprints.first { $0.id == id } }
 
+    /// Several connections are in view (“All Connections”): the dashboard
+    /// groups the tracked Blueprints by connection and names it.
+    var showsSeveralConnections: Bool { connectionIDsInView.count > 1 }
+
+    /// A connection in view’s name, as the picker shows it.
+    func connectionName(_ id: UUID) -> String {
+        connections.connectionInView(id: id).map { ConnectionMenuText.name(of: $0) } ?? "Unknown Connection"
+    }
+
+    /// The connection in view a tracked Blueprint reads; nil when it isn’t in view.
+    func connectionName(of trackedID: UUID) -> String? {
+        tracked(trackedID).map { connectionName($0.connectionID) }
+    }
+
     func isTracked(blueprintID: String) -> Bool {
         trackedBlueprints.contains { $0.blueprintID == blueprintID }
     }
 
+    /// A Blueprint is tracked on that connection (Blueprint IDs repeat across tenants).
+    func isTracked(blueprintID: String, connectionID: UUID) -> Bool {
+        trackedBlueprints.contains { $0.blueprintID == blueprintID && $0.connectionID == connectionID }
+    }
+
     func add(_ tracked: TrackedBlueprint) {
-        guard !isDemo, canChangeTracked, !isTracked(blueprintID: tracked.blueprintID) else { return }
+        guard !isDemo, canChangeTracked, connections.connectionInView(id: tracked.connectionID) != nil,
+              !isTracked(blueprintID: tracked.blueprintID, connectionID: tracked.connectionID) else { return }
         saved.append(tracked)
         save()
         selection = .blueprint(tracked.id)
@@ -381,6 +401,21 @@ final class DashboardModel {
             historyEntries[id] = entries
             newestSnapshots[id] = newest
         }
+    }
+
+    /// What a connection’s section on the Overview says: its tracked
+    /// Blueprints’ latest counts, added up (`ConnectionSummary`).
+    func summary(of connectionID: UUID) -> ConnectionSummary {
+        ConnectionSummary(trackedBlueprints(of: connectionID).map { tracked in
+            ConnectionSummary.Part(counts: latestCounts(tracked.id)?.counts, date: latestCounts(tracked.id)?.date,
+                                   pastDeadline: results[tracked.id]?.pastDeadline ?? 0,
+                                   failed: errors[tracked.id].map { $0 != Self.stopped } ?? false)
+        })
+    }
+
+    /// The Overview’s line across every connection in view.
+    var acrossConnections: String {
+        ConnectionSummary.across(connectionIDsInView.map(summary(of:)))
     }
 
     /// The latest counts: the refresh in this session, else the newest history.

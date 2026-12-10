@@ -24,6 +24,14 @@ struct BlueprintView: View {
     /// A readiness count opened on the dashboard: the device list shows those devices.
     @State private var readiness: ReadinessCheck?
 
+    /// The rule, and with “All Connections” the connection’s name before it.
+    private var subtitle: String {
+        let rule = model.results[tracked.id]?.rule ?? ""
+        guard model.showsSeveralConnections else { return rule }
+        let name = model.connectionName(tracked.connectionID)
+        return rule.isEmpty ? name : "\(name) · \(rule)"
+    }
+
     var body: some View {
         Group {
             if let result = model.results[tracked.id] {
@@ -90,7 +98,7 @@ struct BlueprintView: View {
             }
         }
         .navigationTitle(tracked.blueprintName)
-        .navigationSubtitle(model.results[tracked.id]?.rule ?? "")
+        .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("View", selection: $page) {

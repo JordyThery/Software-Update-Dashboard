@@ -6,6 +6,9 @@ import SwiftUI
 struct AddBlueprintSheet: View {
     let model: DashboardModel
     @Environment(\.dismiss) private var dismiss
+    /// The connection whose Blueprints are listed: the connection in use
+    /// first; with “All Connections” any connection in view.
+    @State private var connectionID: UUID?
     @State private var blueprints: [JamfPlatform.BlueprintOverview] = []
     @State private var search = ""
     @State private var blueprintID: String?
@@ -47,13 +50,20 @@ struct AddBlueprintSheet: View {
     var body: some View {
         SheetFrame(title: "Track a Blueprint", systemImage: "plus.square.on.square", isBusy: isLoading || isLoadingBlueprint) {
             VStack(alignment: .leading, spacing: 12) {
+                if model.showsSeveralConnections {
+                    Picker("Connection", selection: $connectionID) {
+                        ForEach(model.connectionIDsInView, id: \.self) { id in
+                            Text(model.connectionName(id)).tag(Optional(id))
+                        }
+                    }
+                }
                 TextField("Search Blueprints", text: $search)
                     .textFieldStyle(.roundedBorder)
                 List(shown, selection: $blueprintID) { item in
                     HStack {
                         Text(item.name)
                         Spacer()
-                        if model.isTracked(blueprintID: item.id) { Text("Tracked").foregroundStyle(.secondary) }
+                        if isTracked(item.id) { Text("Tracked").foregroundStyle(.secondary) }
                     }
                     .tag(item.id)
                 }
@@ -76,7 +86,7 @@ struct AddBlueprintSheet: View {
                         }
                     }
                 }
-                if let blueprintID, model.isTracked(blueprintID: blueprintID) {
+                if let blueprintID, isTracked(blueprintID) {
                     WarningLabel("This Blueprint is already tracked.").font(.callout)
                 }
                 ForEach([problem, groupProblem, blueprintProblem].compactMap { $0 }, id: \.self) { line in
@@ -89,20 +99,43 @@ struct AddBlueprintSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button("Track") { add() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(blueprint == nil || (blocks ?? []).isEmpty || model.isTracked(blueprintID: blueprintID ?? ""))
+                .disabled(blueprint == nil || (blocks ?? []).isEmpty || isTracked(blueprintID ?? ""))
         }
         .frame(width: 560)
-        .task { await load() }
-        .task(id: blueprintID) { await loadBlueprint() }
+        .onAppear {
+            let inView = model.connectionIDsInView
+            connectionID = model.connectionID.flatMap { inView.contains($0) ? $0 : nil } ?? inView.first
+        }
+        // another connection: its own Blueprints and groups
+        .task(id: connectionID) { await load() }
+        .task(id: [connectionID?.uuidString, blueprintID]) { await loadBlueprint() }
+    }
+
+    private func isTracked(_ blueprintID: String) -> Bool {
+        connectionID.map { model.isTracked(blueprintID: blueprintID, connectionID: $0) } ?? false
+    }
+
+    private func connectionClient() throws -> JamfPlatform.Client? {
+        guard let connectionID else { return nil }
+        return try model.connections.client(for: connectionID)
     }
 
     /// The Blueprint list first, then the groups; a Blueprint picked before
     /// the groups are in gets its scope when they arrive.
     private func load() async {
+        guard connectionID != nil else { return }
+        isLoading = true
+        blueprints = []
+        blueprintID = nil
+        platformGroups = []
+        groups = []
+        groupsRead = false
+        problem = nil
+        groupProblem = nil
         defer { isLoading = false }
         let client: JamfPlatform.Client
         do {
-            guard let made = try model.connections.client() else { return }
+            guard let made = try connectionClient() else { return }
             client = made
             blueprints = try await JamfPlatform.Blueprints(client: client).list()
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -125,7 +158,7 @@ struct AddBlueprintSheet: View {
         blocks = nil
         scopeIDs = []
         blueprintProblem = nil
-        guard let blueprintID, let client = try? model.connections.client() else {
+        guard let blueprintID, let client = try? connectionClient() else {
             isLoadingBlueprint = false
             return
         }
@@ -144,7 +177,7 @@ struct AddBlueprintSheet: View {
     }
 
     private func add() {
-        guard let blueprint, let connectionID = model.connectionID else { return }
+        guard let blueprint, let connectionID else { return }
         model.add(TrackedBlueprint(connectionID: connectionID, blueprintID: blueprint.id, blueprintName: blueprint.name))
         dismiss()
     }
@@ -206,7 +239,8 @@ struct CompareGroupSheet: View {
     private func load() async {
         defer { isLoading = false }
         do {
-            guard let client = try model.connections.client() else { return }
+            guard let connectionID = model.tracked(trackedID)?.connectionID,
+                  let client = try model.connections.client(for: connectionID) else { return }
             choice.groups = try await client.jamfProGroups()
             if let result = model.results[trackedID] { choice.scope = Set(result.scope.map(\.key)) }
             groupID = model.tracked(trackedID)?.compareGroup?.key
