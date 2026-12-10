@@ -152,6 +152,13 @@ final class ConnectionsModel {
         return ([connection.id.uuidString] + tenant + ["\(demoChoice.isActive)"]).joined(separator: " ")
     }
 
+    /// Which Jamf Pro a connection reads (region, environment and host),
+    /// whatever its API client: two connections with the same read the same devices.
+    nonisolated static func tenant(of connection: Connection) -> String {
+        [connection.region.rawValue, connection.environmentID, connection.hostOverride]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.joined(separator: " ")
+    }
+
     /// The key of a connection in view; nil when it isn’t in view.
     func key(forID id: UUID) -> String? {
         connectionInView(id: id).map(key(for:))

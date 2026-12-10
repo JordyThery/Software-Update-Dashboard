@@ -123,6 +123,8 @@ struct SeveralConnectionsSetup {
     let organizations: TwoOrganizations
     let a: Connection
     let b: Connection
+    /// More connections, each tracking the iPad Blueprint (`extra`).
+    let extras: [Connection]
     let defaults: UserDefaults
     let history: StatusHistory
 
@@ -130,7 +132,7 @@ struct SeveralConnectionsSetup {
     static let macs = "Contoso – Mac Update"
 
     /// - Parameter tracked: per connection (0: a, 1: b), the Blueprints it tracks.
-    init(_ name: String, tracked: [(Int, String)] = [(0, iPads), (1, iPads)]) async throws {
+    init(_ name: String, tracked: [(Int, String)] = [(0, iPads), (1, iPads)], extra: [Connection] = []) async throws {
         let organizations = TwoOrganizations()
         self.organizations = organizations
         let a = TwoOrganizations.connection("Organization A", host: TwoOrganizations.hostA)
@@ -141,6 +143,8 @@ struct SeveralConnectionsSetup {
         let connections = ConnectionsModel.preview(defaults: defaults)
         try connections.saved.save(AppConnection(connection: a), secrets: [.main: "secret-a"])
         try connections.saved.save(AppConnection(connection: b), secrets: [.main: "secret-b"])
+        for connection in extra { try connections.saved.save(AppConnection(connection: connection), secrets: [.main: "secret"]) }
+        extras = extra
         connections.activeID = a.id
         connections.testSession = organizations.mock.session
         let list = tracked.map { index, blueprint in
@@ -149,7 +153,9 @@ struct SeveralConnectionsSetup {
                                                                                             : DemoSoftwareUpdate.macBlueprintID),
                              blueprintName: blueprint)
         }
-        TrackedBlueprintList.save(list, to: defaults)
+        let more = extra.map { TrackedBlueprint(connectionID: $0.id, blueprintID: TwoOrganizations.outside(DemoSoftwareUpdate.iPadBlueprintID),
+                                                blueprintName: Self.iPads) }
+        TrackedBlueprintList.save(list + more, to: defaults)
         let history = StatusHistory(folder: TestFiles.folder(name))
         self.history = history
         let catalog = try await TwoOrganizations.releases()
@@ -417,7 +423,109 @@ struct AllConnectionsTests {
         #expect(unread.line == "2 Blueprints · not read yet")
         let failed = ConnectionSummary([.init(failed: true)])
         #expect(failed.line == "1 Blueprint · not read yet · 1 refresh failed")
-        #expect(ConnectionSummary.across([none, unread]) == "2 connections · no Blueprint needs attention")
-        #expect(ConnectionSummary.across([failed, unread]) == "2 connections · no Blueprint needs attention · 1 connection couldn’t be read")
+        #expect(ConnectionSummary.across([none, unread], unreadable: 0) == "2 connections · no Blueprint needs attention")
+        #expect(ConnectionSummary.across([failed, unread], unreadable: 1) == "2 connections · no Blueprint needs attention · 1 connection couldn’t be read")
+    }
+}
+
+@Suite("Several connections, step 3: one connection failing or slow", .serialized)
+@MainActor
+struct ConnectionFailuresTests {
+    private func all(_ setup: SeveralConnectionsSetup) async {
+        setup.connections.allChoice.isChosen = true
+        await eventually("every connection in view") { setup.model.connectionIDsInView.count == 2 + setup.extras.count }
+    }
+
+    @Test("A connection that refuses: its section says why with Try Again; the other is read; Try Again reads it")
+    func refusing() async throws {
+        let setup = try await SeveralConnectionsSetup("fail-refusing")
+        let model = setup.model
+        await all(setup)
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        setup.organizations.setRefusing(true, for: TwoOrganizations.hostB)
+        await model.refreshAll()
+        #expect(model.results[ownA.id] != nil)
+        #expect(model.connectionErrors[setup.a.id] == nil)
+        #expect(model.results[ownB.id] == nil)
+        #expect(model.connectionErrors[setup.b.id] != nil)
+        #expect(model.acrossConnections.contains("1 connection couldn’t be read"))
+        #expect(model.summary(of: setup.b.id).line.contains("1 refresh failed"))
+
+        setup.organizations.setRefusing(false, for: TwoOrganizations.hostB)
+        model.startRefresh(connection: setup.b.id)
+        await eventually("B is read") { model.results[ownB.id] != nil && !model.isReading(connection: setup.b.id) }
+        #expect(model.connectionErrors[setup.b.id] == nil)
+        #expect(!model.acrossConnections.contains("couldn’t be read"))
+    }
+
+    @Test("A slow connection doesn’t hold up the other; its own Stop ends it and keeps the other’s results")
+    func slow() async throws {
+        let setup = try await SeveralConnectionsSetup("fail-slow")
+        let model = setup.model
+        await all(setup)
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        setup.organizations.setDelay(1, for: TwoOrganizations.hostB)
+        model.startRefreshAll()
+        await eventually("A is read while B still reads") { model.results[ownA.id] != nil }
+        #expect(model.isReading(connection: setup.b.id))
+        #expect(model.connectionProgress[setup.b.id]?.total == 1)
+
+        model.stopRefresh(connection: setup.b.id)
+        await eventually("B stopped") { !model.isReading(connection: setup.b.id) }
+        #expect(model.errors[ownB.id] == DashboardModel.stopped)
+        #expect(model.results[ownA.id] != nil)
+        // a stop isn’t a connection that couldn’t be read
+        #expect(model.connectionErrors[setup.b.id] == nil)
+        await eventually("Refresh All has ended") { !model.isReadingAll }
+    }
+
+    @Test("At most three connections are read at a time; every one is read")
+    func threeAtATime() async throws {
+        let extra = [TwoOrganizations.connection("Organization C", host: TwoOrganizations.hostC),
+                     TwoOrganizations.connection("Organization D", host: TwoOrganizations.hostD)]
+        let setup = try await SeveralConnectionsSetup("fail-three", extra: extra)
+        let model = setup.model
+        await all(setup)
+        for host in [TwoOrganizations.hostA, TwoOrganizations.hostB, TwoOrganizations.hostC, TwoOrganizations.hostD] {
+            setup.organizations.setDelay(0.2, for: host)
+        }
+        model.startRefreshAll()
+        var most = 0
+        for _ in 0..<3_000 {
+            most = max(most, model.connectionProgress.count)
+            if !model.isReadingAll { break }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(most == DashboardModel.connectionsAtATime)
+        #expect(model.trackedBlueprints.allSatisfy { model.results[$0.id] != nil })
+    }
+
+    @Test("Stop Refresh on the Overview stops every connection")
+    func stopAll() async throws {
+        let setup = try await SeveralConnectionsSetup("fail-stop-all")
+        let model = setup.model
+        await all(setup)
+        setup.organizations.setDelay(1, for: TwoOrganizations.hostA)
+        setup.organizations.setDelay(1, for: TwoOrganizations.hostB)
+        model.startRefreshAll()
+        await eventually("both are read") { model.connectionProgress.count == 2 }
+        model.stopReadingAll()
+        await eventually("nothing is read any more") { !model.isReadingAll && model.connectionProgress.isEmpty }
+        #expect(model.results.isEmpty)
+    }
+
+    @Test("Two connections to the same Jamf Pro: both shown, the second says which it shares")
+    func sameJamfPro() async throws {
+        var twin = TwoOrganizations.connection("Organization A, second API client", host: TwoOrganizations.hostA)
+        let setup = try await SeveralConnectionsSetup("fail-twin", extra: [])
+        twin.environmentID = setup.a.environmentID
+        try setup.connections.saved.save(AppConnection(connection: twin), secrets: [.main: "secret"])
+        setup.connections.allChoice.isChosen = true
+        await eventually("three in view") { setup.model.connectionIDsInView.count == 3 }
+        #expect(setup.model.sameJamfPro(as: twin.id) == "Organization A")
+        #expect(setup.model.sameJamfPro(as: setup.a.id) == nil)
+        #expect(setup.model.sameJamfPro(as: setup.b.id) == nil)
     }
 }

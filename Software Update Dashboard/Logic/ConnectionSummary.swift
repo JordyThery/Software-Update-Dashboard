@@ -56,9 +56,9 @@ nonisolated struct ConnectionSummary: Equatable {
 
     /// The Overview’s line across the connections in view, e.g.
     /// “3 connections · 2 Blueprints need attention · 1 connection couldn’t be read”.
-    static func across(_ summaries: [ConnectionSummary]) -> String {
+    /// `unreadable`: the connections that couldn’t be read (every Blueprint of their last run failed).
+    static func across(_ summaries: [ConnectionSummary], unreadable failing: Int) -> String {
         let attention = summaries.map(\.needingAttention).reduce(0, +)
-        let failing = summaries.filter { $0.failed > 0 }.count
         var parts = [Plural.count(summaries.count, "connection")]
         parts.append(attention == 0 ? "no Blueprint needs attention"
                      : attention == 1 ? "1 Blueprint needs attention" : "\(attention) Blueprints need attention")

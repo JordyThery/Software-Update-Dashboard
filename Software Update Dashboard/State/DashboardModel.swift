@@ -63,6 +63,22 @@ final class DashboardModel {
     @ObservationIgnored private var refreshAllRun: (token: UUID, task: Task<Void, Never>)?
     /// The first reads or Refresh All are running: the Overview offers Stop Refresh.
     private(set) var isReadingAll = false
+    /// Per connection, while its Blueprints are read one after another: “2 of 5”.
+    private(set) var connectionProgress: [UUID: ConnectionProgress] = [:]
+    /// Per connection, why it couldn’t be read: every Blueprint of its last
+    /// run failed. Its section says so, with Try Again; the others carry on.
+    private(set) var connectionErrors: [UUID: String] = [:]
+    /// The run of each connection being read, so its section’s Stop can end it.
+    @ObservationIgnored private var connectionRuns: [UUID: Task<Void, Never>] = [:]
+
+    struct ConnectionProgress: Equatable {
+        var done: Int
+        var total: Int
+    }
+
+    /// Up to this many connections are read at a time; a connection’s own
+    /// Blueprints are read one after another, as with one connection.
+    static let connectionsAtATime = 3
     /// The Overview asked for the first reads once: after a switch of
     /// connection the model starts them again itself, once the old results are gone.
     @ObservationIgnored private var firstReadsWanted = false
@@ -415,7 +431,8 @@ final class DashboardModel {
 
     /// The Overview’s line across every connection in view.
     var acrossConnections: String {
-        ConnectionSummary.across(connectionIDsInView.map(summary(of:)))
+        let ids = connectionIDsInView
+        return ConnectionSummary.across(ids.map(summary(of:)), unreadable: ids.filter { connectionErrors[$0] != nil }.count)
     }
 
     /// The latest counts: the refresh in this session, else the newest history.
@@ -426,13 +443,92 @@ final class DashboardModel {
 
     // MARK: Refresh
 
-    /// Every tracked Blueprint one after another, then the content caches.
+    /// Every tracked Blueprint, each connection’s one after another (up to
+    /// `connectionsAtATime` connections at once), then the content caches.
     func refreshAll() async {
-        for tracked in trackedBlueprints {
-            if Task.isCancelled { return }
-            await refresh(tracked.id)
-        }
+        await readConnections(onlyUnread: false)
         if !Task.isCancelled { await caches.sweep() }
+    }
+
+    /// Reads the connections in view, up to `connectionsAtATime` at a time.
+    /// `onlyUnread`: the first reads, which skip a Blueprint already read
+    /// or whose read was stopped.
+    private func readConnections(onlyUnread: Bool) async {
+        var pending = connectionIDsInView.filter { !trackedBlueprints(of: $0).isEmpty }[...]
+        await withTaskGroup(of: Void.self) { group in
+            var going = 0
+            while !pending.isEmpty || going > 0 {
+                while going < Self.connectionsAtATime, !Task.isCancelled, let id = pending.popFirst() {
+                    group.addTask { await self.readConnection(id, onlyUnread: onlyUnread) }
+                    going += 1
+                }
+                guard going > 0 else { break }
+                await group.next()
+                going -= 1
+            }
+        }
+    }
+
+    /// One connection’s Blueprints, one after another, as its own run (its
+    /// section’s Stop ends it). A run already going for it is waited for instead.
+    private func readConnection(_ id: UUID, onlyUnread: Bool) async {
+        if let going = connectionRuns[id] {
+            await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
+            return
+        }
+        let task = Task { await self.readBlueprints(of: id, onlyUnread: onlyUnread) }
+        connectionRuns[id] = task
+        updateReadingAll()
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        if connectionRuns[id] == task { connectionRuns[id] = nil }
+        updateReadingAll()
+    }
+
+    private func readBlueprints(of id: UUID, onlyUnread: Bool) async {
+        guard let key = connections.key(forID: id) else { return }
+        let list = trackedBlueprints(of: id).map(\.id)
+        connectionErrors[id] = nil
+        connectionProgress[id] = ConnectionProgress(done: 0, total: list.count)
+        var attempted = 0
+        var failures: [String] = []
+        for (index, trackedID) in list.enumerated() {
+            guard !Task.isCancelled, connections.key(forID: id) == key else { break }
+            if !onlyUnread || (results[trackedID] == nil && errors[trackedID] != Self.stopped) {
+                await refresh(trackedID)
+                attempted += 1
+                if let error = errors[trackedID], error != Self.stopped { failures.append(error) }
+            }
+            if connections.key(forID: id) == key { connectionProgress[id] = ConnectionProgress(done: index + 1, total: list.count) }
+        }
+        guard connections.key(forID: id) == key else { return }
+        connectionProgress[id] = nil
+        // every Blueprint failed: the connection itself couldn’t be read (sign-in, permission, network)
+        if attempted > 0 && failures.count == attempted && !Task.isCancelled { connectionErrors[id] = failures[0] }
+    }
+
+    /// Reads one connection’s Blueprints again (its section’s Refresh or Try Again).
+    func startRefresh(connection id: UUID) {
+        guard connectionRuns[id] == nil, connections.connectionInView(id: id) != nil else { return }
+        Task { await readConnection(id, onlyUnread: false) }
+    }
+
+    /// Stops the reading of one connection; the others carry on, and what was read stays.
+    func stopRefresh(connection id: UUID) {
+        connectionRuns[id]?.cancel()
+    }
+
+    /// The connection’s Blueprints are being read.
+    func isReading(connection id: UUID) -> Bool {
+        connectionProgress[id] != nil
+    }
+
+    /// Another connection in view, earlier in the list, reads the same Jamf
+    /// Pro (region and environment): its name, so the section can say so.
+    func sameJamfPro(as id: UUID) -> String? {
+        let inView = connections.connectionsInView
+        guard let index = inView.firstIndex(where: { $0.id == id }) else { return nil }
+        let tenant = ConnectionsModel.tenant(of: inView[index])
+        return inView[..<index].first { ConnectionsModel.tenant(of: $0) == tenant }.map { ConnectionMenuText.name(of: $0) }
     }
 
     /// What a refresh or an Inspect that ended with Stop leaves in `errors`.
@@ -454,12 +550,8 @@ final class DashboardModel {
         if let firstReads, firstReads.key == key { return }
         firstReads?.task.cancel()
         let token = UUID()
-        let ids = trackedBlueprints.map(\.id)
         let task = Task { [weak self] in
-            for id in ids {
-                guard let self, !Task.isCancelled, self.connections.viewKey == key else { break }
-                if self.results[id] == nil && self.errors[id] != Self.stopped { await self.refresh(id) }
-            }
+            if let self, self.connections.viewKey == key { await self.readConnections(onlyUnread: true) }
             if self?.firstReads?.token == token {
                 self?.firstReads = nil
                 self?.updateReadingAll()
@@ -489,10 +581,11 @@ final class DashboardModel {
     func stopReadingAll() {
         firstReads?.task.cancel()
         refreshAllRun?.task.cancel()
+        for run in connectionRuns.values { run.cancel() }
     }
 
     private func updateReadingAll() {
-        isReadingAll = firstReads != nil || refreshAllRun != nil
+        isReadingAll = firstReads != nil || refreshAllRun != nil || !connectionRuns.isEmpty
     }
 
     /// A tracked Blueprint’s page opened: reads it when it has never been
@@ -916,6 +1009,13 @@ final class DashboardModel {
         // the reads and Inspects of the connections that left end now; their results would be dropped anyway
         for run in running.values where !keys.contains(run.key) { run.task.cancel() }
         for run in inspectRuns.values where !keys.contains(run.key) { run.task.cancel() }
+        // the connections that left stop being read; the others carry on
+        for (id, run) in connectionRuns where !kept.contains(id) {
+            run.cancel()
+            connectionRuns[id] = nil
+        }
+        connectionProgress = connectionProgress.filter { kept.contains($0.key) }
+        connectionErrors = connectionErrors.filter { kept.contains($0.key) }
         // also a run started for the new key before the old results were gone: the switch starts its own
         firstReads?.task.cancel()
         firstReads = nil

@@ -99,9 +99,13 @@ struct ConnectionSection: View {
         let tracked = model.trackedBlueprints(of: connectionID)
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Label(model.connectionName(connectionID), systemImage: "building.2")
-                    .font(.title3.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .firstTextBaseline) {
+                    Label(model.connectionName(connectionID), systemImage: "building.2")
+                        .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    readControls
+                }
                 HStack(spacing: 0) {
                     Text(summary.line)
                     if let date = summary.oldestRead {
@@ -111,10 +115,41 @@ struct ConnectionSection: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .accessibilityElement(children: .combine)
+                if let other = model.sameJamfPro(as: connectionID) {
+                    Text("Same Jamf Pro as \(other)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                // the connection itself couldn’t be read: its last results stay, with their dates
+                if let error = model.connectionErrors[connectionID] {
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        WarningLabel("Couldn’t be read: \(error)").font(.callout).lineLimit(3)
+                        Button("Try Again") { model.startRefresh(connection: connectionID) }
+                    }
+                }
             }
             if !tracked.isEmpty {
                 BlueprintCards(model: model, tracked: tracked)
             }
+        }
+    }
+
+    /// While its Blueprints are read: how far, and Stop for this connection
+    /// only; otherwise Refresh for this connection.
+    @ViewBuilder private var readControls: some View {
+        if let progress = model.connectionProgress[connectionID] {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Reading \(min(progress.done + 1, progress.total)) of \(Plural.count(progress.total, "Blueprint"))")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Button("Stop") { model.stopRefresh(connection: connectionID) }
+                    .help("Stop reading this connection; the others carry on and what was read stays")
+            }
+            .accessibilityElement(children: .contain)
+        } else if !model.trackedBlueprints(of: connectionID).isEmpty {
+            Button("Refresh") { model.startRefresh(connection: connectionID) }
+                .help("Read this connection’s tracked Blueprints from Jamf again")
         }
     }
 }
