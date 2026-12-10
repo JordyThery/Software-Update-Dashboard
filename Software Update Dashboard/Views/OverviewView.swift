@@ -7,6 +7,8 @@ struct OverviewView: View {
     let model: DashboardModel
     let automation: AutoRefresh
     @Binding var sheet: BlueprintSheet?
+    /// Export Report as PDF for one connection (its section’s menu).
+    var exportConnection: (UUID) -> Void = { _ in }
 
     var body: some View {
         Group {
@@ -28,7 +30,7 @@ struct OverviewView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                         ForEach(model.connectionIDsInView, id: \.self) { id in
-                            ConnectionSection(model: model, connectionID: id)
+                            ConnectionSection(model: model, connectionID: id, exportReport: { exportConnection(id) })
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -93,6 +95,8 @@ struct BlueprintCards: View {
 struct ConnectionSection: View {
     let model: DashboardModel
     let connectionID: UUID
+    /// Export this connection’s report as PDF, to send to that organization.
+    var exportReport: () -> Void = {}
 
     var body: some View {
         let summary = model.summary(of: connectionID)
@@ -148,8 +152,12 @@ struct ConnectionSection: View {
             }
             .accessibilityElement(children: .contain)
         } else if !model.trackedBlueprints(of: connectionID).isEmpty {
-            Button("Refresh") { model.startRefresh(connection: connectionID) }
-                .help("Read this connection’s tracked Blueprints from Jamf again")
+            HStack(spacing: 8) {
+                Button("Refresh") { model.startRefresh(connection: connectionID) }
+                    .help("Read this connection’s tracked Blueprints from Jamf again")
+                Button("Export Report…", action: exportReport)
+                    .help("Save this connection’s report as PDF, to send to that organization")
+            }
         }
     }
 }

@@ -19,6 +19,10 @@ struct ContentView: View {
     @State private var isMakingPDF = false
     /// The tracked Blueprint whose Stop Tracking waits for confirmation.
     @State private var stopTracking: UUID?
+    /// With All Connections, Export Report of All Blueprints asks: one PDF per connection, or one combined.
+    @State private var choosesReports = false
+    /// Writing the reports per connection failed.
+    @State private var reportProblem: String?
 
     init(connections: ConnectionsModel, model: DashboardModel, automation: AutoRefresh) {
         self.connections = connections
@@ -40,7 +44,8 @@ struct ContentView: View {
                     BlueprintView(model: model, tracked: tracked, page: $page, exportRequest: $exportRequest, sheet: $sheet,
                                   exportPDF: exportPDF)
                 } else {
-                    OverviewView(model: model, automation: automation, sheet: $sheet)
+                    OverviewView(model: model, automation: automation, sheet: $sheet,
+                                 exportConnection: { id in makeReport(name: model.reportName(connection: id)) { await model.reportPDF(connection: id) } })
                 }
             }
             .safeAreaInset(edge: .top) {
@@ -100,6 +105,19 @@ struct ContentView: View {
         } message: {
             Text("Each device opens in its own browser tab.")
         }
+        .confirmationDialog("Export Reports of All Connections", isPresented: $choosesReports, titleVisibility: .visible) {
+            Button("One PDF per Connection…") { exportPerConnection() }
+                .keyboardShortcut(.defaultAction)
+            Button("One Combined PDF…") { makeReport(name: model.combinedReportName()) { await model.combinedReportPDF() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Send each organization only its own report. The combined PDF covers every organization and says so on its first page.")
+        }
+        .alert("The Reports Couldn’t Be Saved", isPresented: Binding(get: { reportProblem != nil }, set: { if !$0 { reportProblem = nil } })) {
+            Button("OK") { reportProblem = nil }
+        } message: {
+            Text(reportProblem ?? "")
+        }
         .alert("Demo Mode Opens Nothing", isPresented: Binding(get: { model.demoPages != nil }, set: { if !$0 { model.demoPages = nil } })) {
             Button("OK") { model.demoPages = nil }
         } message: {
@@ -125,18 +143,54 @@ struct ContentView: View {
         return "With a real connection, this opens in your browser:\n" + shown.joined(separator: "\n") + more
     }
 
-    /// Makes the report (all tracked Blueprints, or the one on screen) and opens the Save panel.
+    /// Makes the report (all tracked Blueprints, or the one on screen) and
+    /// opens the Save panel. With All Connections, all tracked Blueprints
+    /// ask first: one PDF per connection, or one combined PDF.
     private func exportPDF(all: Bool) {
         guard !isMakingPDF else { return }
+        if all && model.showsSeveralConnections {
+            choosesReports = true
+            return
+        }
         let id = all ? nil : selectedID
         // named now, for the Blueprint chosen, whatever happens while it is drawn
-        let name = model.reportName(id)
+        makeReport(name: model.reportName(id)) { await model.reportPDF(id.map { [$0] }) }
+    }
+
+    /// Draws a report, then opens the Save panel with its name.
+    private func makeReport(name: String, _ make: @escaping () async -> Data) {
+        guard !isMakingPDF else { return }
         isMakingPDF = true
         Task {
-            let data = await model.reportPDF(id.map { [$0] })
+            let data = await make()
             isMakingPDF = false
             pdfName = name
             pdfReport = PDFReportDocument(data: data)
+        }
+    }
+
+    /// One PDF per connection: a folder is chosen, then each connection’s
+    /// report is written into it under its own name.
+    private func exportPerConnection() {
+        guard !isMakingPDF else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Export"
+        panel.message = "Choose a folder for one report per connection."
+        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        isMakingPDF = true
+        Task {
+            let access = folder.startAccessingSecurityScopedResource()
+            defer { if access { folder.stopAccessingSecurityScopedResource() } }
+            do {
+                let files = try await model.writeConnectionReports(to: folder)
+                NSWorkspace.shared.activateFileViewerSelecting(files)
+            } catch {
+                reportProblem = error.localizedDescription
+            }
+            isMakingPDF = false
         }
     }
 

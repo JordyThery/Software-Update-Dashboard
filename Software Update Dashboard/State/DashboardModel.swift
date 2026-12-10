@@ -860,18 +860,77 @@ final class DashboardModel {
     /// last refresh in this session and their history; nothing is read from Jamf.
     func reportPDF(_ ids: [UUID]? = nil, created: Date = Date()) async -> Data {
         let chosen = ids.map { wanted in trackedBlueprints.filter { wanted.contains($0.id) } } ?? trackedBlueprints
-        let parts = chosen.map { tracked in
+        var parts = reportParts(chosen)
+        // with All Connections, the Blueprint names its connection
+        if showsSeveralConnections {
+            for index in parts.indices { parts[index].connectionName = connectionName(parts[index].tracked.connectionID) }
+        }
+        return await ReportPDF.make(parts, demo: isDemo, created: created)
+    }
+
+    private func reportParts(_ list: [TrackedBlueprint]) -> [ReportPDF.Part] {
+        list.map { tracked in
             var part = ReportPDF.Part(tracked: tracked, result: results[tracked.id], saved: newestSaved(tracked.id), snapshots: snapshots(tracked.id))
             part.sites = caches.sites(of: part.result?.devices ?? [])
             return part
         }
-        return await ReportPDF.make(parts, demo: isDemo, created: created)
+    }
+
+    /// One connection’s report, to send to that organization: its tracked
+    /// Blueprints only, its name in the title.
+    func reportPDF(connection id: UUID, created: Date = Date()) async -> Data {
+        await ReportPDF.make(reportParts(trackedBlueprints(of: id)), demo: isDemo, created: created, connection: connectionName(id))
+    }
+
+    /// The combined report of every connection in view: its first page says
+    /// it covers several organizations and lists them.
+    func combinedReportPDF(created: Date = Date()) async -> Data {
+        let organizations = connectionIDsInView.map { id in
+            ReportPDF.Organization(name: connectionName(id), line: summary(of: id).line, parts: reportParts(trackedBlueprints(of: id)))
+        }
+        return await ReportPDF.makeCombined(organizations, demo: isDemo, created: created)
     }
 
     /// The report’s file name: the Blueprint’s or “All Blueprints”, the day, and Demo in Demo Mode.
     func reportName(_ id: UUID?, day: Date = Date()) -> String {
         let name = id.flatMap { tracked($0)?.blueprintName } ?? "All Blueprints"
-        return "\(name) Report \(day.formatted(.iso8601.year().month().day()))\(isDemo ? " (Demo)" : "").pdf"
+        return Self.fileName("\(name) Report", day: day, demo: isDemo)
+    }
+
+    /// A connection’s report’s file name: its name, the day, and Demo in Demo Mode.
+    func reportName(connection id: UUID, day: Date = Date()) -> String {
+        Self.fileName("\(connectionName(id)) Report", day: day, demo: isDemo)
+    }
+
+    /// Writes each connection in view’s own report into a folder, as
+    /// “<connection> Report <day>.pdf” (“… 2.pdf” next to a file of that
+    /// name: nothing is overwritten); the files written.
+    func writeConnectionReports(to folder: URL, created: Date = Date()) async throws -> [URL] {
+        var written: [URL] = []
+        for id in connectionIDsInView where !trackedBlueprints(of: id).isEmpty {
+            let data = await reportPDF(connection: id, created: created)
+            let name = reportName(connection: id, day: created)
+            var file = folder.appending(path: name)
+            var number = 2
+            while FileManager.default.fileExists(atPath: file.path) {
+                file = folder.appending(path: name.replacingOccurrences(of: ".pdf", with: " \(number).pdf"))
+                number += 1
+            }
+            try data.write(to: file, options: .withoutOverwriting)
+            written.append(file)
+        }
+        return written
+    }
+
+    /// The combined report’s file name.
+    func combinedReportName(day: Date = Date()) -> String {
+        Self.fileName("All Connections Report", day: day, demo: isDemo)
+    }
+
+    /// “<name> <day>.pdf”, without the characters a file name can’t hold.
+    nonisolated static func fileName(_ name: String, day: Date, demo: Bool) -> String {
+        let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        return "\(safe) \(day.formatted(.iso8601.year().month().day()))\(demo ? " (Demo)" : "").pdf"
     }
 
     // MARK: Find a device
@@ -879,10 +938,41 @@ final class DashboardModel {
     /// What Find a Device searches: each tracked Blueprint’s refresh of this
     /// session, else the newest in its history. Nothing is read from Jamf.
     func searchSources() -> [DeviceSearch.Source] {
-        trackedBlueprints.map { tracked in
-            if let result = results[tracked.id] { return DeviceSearch.Source(tracked: tracked, devices: result.devices, date: result.date) }
+        let several = showsSeveralConnections
+        return trackedBlueprints.map { tracked in
+            let name = several ? connectionName(tracked.connectionID) : nil
+            if let result = results[tracked.id] {
+                return DeviceSearch.Source(tracked: tracked, devices: result.devices, date: result.date, connectionName: name)
+            }
             let last = newestSaved(tracked.id)
-            return DeviceSearch.Source(tracked: tracked, devices: last?.devices ?? [], date: last?.date)
+            return DeviceSearch.Source(tracked: tracked, devices: last?.devices ?? [], date: last?.date, connectionName: name)
+        }
+    }
+
+    /// The tracked Blueprints of the saved connections the window doesn’t
+    /// show (not in Demo Mode, which has one).
+    private var trackedElsewhere: [TrackedBlueprint] {
+        guard !isDemo else { return [] }
+        let inView = Set(connectionIDsInView)
+        let savedIDs = Set(connections.saved.records.map(\.id))
+        return saved.filter { !inView.contains($0.connectionID) && savedIDs.contains($0.connectionID) }
+    }
+
+    /// Find a Device can also search the other connections’ Blueprints.
+    var canSearchOtherConnections: Bool { !trackedElsewhere.isEmpty }
+
+    /// Find a Device’s “Search All Connections”: the other connections’
+    /// Blueprints, from their newest saved refresh (read off the main
+    /// thread); nothing is read from Jamf.
+    func otherConnectionsSources() async -> [DeviceSearch.Source] {
+        guard let history else { return [] }
+        let list = trackedElsewhere
+        let names = Dictionary(list.map { tracked in
+            (tracked.connectionID, connections.saved.record(id: tracked.connectionID).map { ConnectionMenuText.name(of: $0.connection) } ?? "")
+        }) { first, _ in first }
+        let latest = await Task.detached(priority: .utility) { list.map { history.latest(for: $0.id) } }.value
+        return zip(list, latest).map { tracked, last in
+            DeviceSearch.Source(tracked: tracked, devices: last?.devices ?? [], date: last?.date, connectionName: names[tracked.connectionID])
         }
     }
 
@@ -891,9 +981,16 @@ final class DashboardModel {
 
     /// Opens a device in its Blueprint’s device list.
     func show(_ match: DeviceSearch.Match) {
+        let key = DeviceKey(tracked: match.trackedID, device: match.device.id,
+                            name: match.device.name.isEmpty ? match.device.serial : match.device.name, foundIn: match.date)
+        // another connection’s: the window switches to it first
+        if !trackedBlueprints.contains(where: { $0.id == match.trackedID }) {
+            show(trackedID: match.trackedID)
+            deviceToShow = key
+            return
+        }
         selection = .blueprint(match.trackedID)
-        deviceToShow = DeviceKey(tracked: match.trackedID, device: match.device.id,
-                                 name: match.device.name.isEmpty ? match.device.serial : match.device.name, foundIn: match.date)
+        deviceToShow = key
     }
 
     // MARK: Open in Jamf Pro
@@ -1095,7 +1192,7 @@ final class DashboardModel {
     /// Opens a tracked Blueprint in the window (the menu bar item): when
     /// the window doesn’t show its connection, the window switches to it.
     func show(trackedID id: UUID) {
-        guard let tracked = tracked(id) else { return }
+        guard let tracked = tracked(id) ?? saved.first(where: { $0.id == id }) else { return }
         if trackedBlueprints.contains(where: { $0.id == id }) {
             selection = .blueprint(id)
             return

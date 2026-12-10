@@ -10,6 +10,8 @@ nonisolated enum DeviceSearch {
         var devices: [DeviceStatus]
         /// When that refresh was read.
         var date: Date?
+        /// Its connection’s name, when several are searched.
+        var connectionName: String? = nil
     }
 
     struct Match: Sendable, Hashable, Identifiable {
@@ -17,6 +19,9 @@ nonisolated enum DeviceSearch {
         var blueprintName: String
         var device: DeviceStatus
         var date: Date?
+        /// Its connection’s name, when several are searched: the same serial
+        /// in two organizations is listed for each (a device that moved).
+        var connectionName: String? = nil
 
         /// A device in several tracked Blueprints is listed once per Blueprint.
         var id: String { "\(trackedID.uuidString)|\(device.id)" }
@@ -40,7 +45,8 @@ nonisolated enum DeviceSearch {
         let found = sources.flatMap { source in
             source.devices
                 .filter { $0.serial.localizedCaseInsensitiveContains(query) || $0.name.localizedCaseInsensitiveContains(query) }
-                .map { Match(trackedID: source.tracked.id, blueprintName: source.tracked.blueprintName, device: $0, date: source.date) }
+                .map { Match(trackedID: source.tracked.id, blueprintName: source.tracked.blueprintName, device: $0, date: source.date,
+                             connectionName: source.connectionName) }
         }
         return found.sorted { one, two in
             let exactOne = one.device.serial.caseInsensitiveCompare(query) == .orderedSame

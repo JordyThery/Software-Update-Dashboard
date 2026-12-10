@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import JTKit
 import JTKitTestSupport
+import PDFKit
 @testable import Software_Update_Dashboard
 
 /// Two made-up organizations behind one `MockServer`: each host answered by
@@ -653,6 +654,119 @@ struct AutomationAcrossConnectionsTests {
         try setup.connections.saved.delete(id: setup.b.id)
         let one = try #require(try await refreshed("one"))
         #expect(one.subtitle == nil)
+    }
+}
+
+@Suite("Several connections, step 5: PDF report and Find a Device")
+@MainActor
+struct ReportsAndSearchTests {
+    private func allRead(_ name: String) async throws -> SeveralConnectionsSetup {
+        let setup = try await SeveralConnectionsSetup(name, tracked: [(0, SeveralConnectionsSetup.iPads), (1, SeveralConnectionsSetup.macs)])
+        setup.connections.allChoice.isChosen = true
+        await eventually("both in view") { setup.model.showsSeveralConnections }
+        await setup.model.refreshAll()
+        return setup
+    }
+
+    private func text(_ data: Data) throws -> (text: String, title: String?) {
+        let document = try #require(PDFDocument(data: data))
+        return (document.string ?? "", document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String)
+    }
+
+    @Test("A connection’s report: its Blueprints only, its name in the title and the file name")
+    func perConnection() async throws {
+        let setup = try await allRead("pdf-one")
+        let model = setup.model
+        let (text, title) = try text(await model.reportPDF(connection: setup.a.id))
+        #expect(title == "Software Update Dashboard Report — Organization A")
+        #expect(text.contains(SeveralConnectionsSetup.iPads))
+        #expect(!text.contains(SeveralConnectionsSetup.macs))
+        #expect(!text.contains("Organization B"))
+        let day = Date()
+        #expect(model.reportName(connection: setup.b.id, day: day) == "Organization B Report \(day.formatted(.iso8601.year().month().day())).pdf")
+    }
+
+    @Test("The combined report says on its first page that it covers several organizations, lists them, and names each Blueprint’s")
+    func combined() async throws {
+        let setup = try await allRead("pdf-combined")
+        let model = setup.model
+        let document = try #require(PDFDocument(data: await model.combinedReportPDF()))
+        let title = document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String
+        #expect(title == "Software Update Dashboard Report — All Connections")
+        let first = try #require(document.page(at: 0)?.string)
+        #expect(first.contains("This report covers 2 organizations"))
+        #expect(first.contains("Organization A") && first.contains("Organization B"))
+        // each Blueprint page names its connection
+        let pages = (0..<document.pageCount).compactMap { document.page(at: $0)?.string }
+        let macPage = try #require(pages.first { $0.contains(SeveralConnectionsSetup.macs) && $0.contains("Refresh of") })
+        #expect(macPage.contains("Organization B"))
+        #expect(model.combinedReportName().hasPrefix("All Connections Report "))
+    }
+
+    @Test("One PDF per connection: one file each, under its own name; nothing is overwritten")
+    func filesPerConnection() async throws {
+        let setup = try await allRead("pdf-files")
+        let folder = TestFiles.folder("reports")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let day = Date()
+        let first = try await setup.model.writeConnectionReports(to: folder, created: day)
+        #expect(first.map(\.lastPathComponent) == [setup.model.reportName(connection: setup.a.id, day: day),
+                                                    setup.model.reportName(connection: setup.b.id, day: day)])
+        let again = try await setup.model.writeConnectionReports(to: folder, created: day)
+        #expect(again.allSatisfy { $0.lastPathComponent.hasSuffix(" 2.pdf") })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 4)
+        #expect(DashboardModel.fileName("A/B: C Report", day: day, demo: false).hasPrefix("A-B- C Report "))
+    }
+
+    @Test("With one connection the report keeps its names; with All Connections a Blueprint’s report names its connection")
+    func oneConnectionNames() async throws {
+        let setup = try await SeveralConnectionsSetup("pdf-names")
+        let ownA = try setup.tracked(setup.a)
+        await setup.model.refresh(ownA.id)
+        #expect(setup.model.reportName(nil).hasPrefix("All Blueprints Report "))
+        let (single, title) = try text(await setup.model.reportPDF([ownA.id]))
+        #expect(title == "Software Update Dashboard Report")
+        #expect(!single.contains("Organization A"))
+        setup.connections.allChoice.isChosen = true
+        await eventually("both in view") { setup.model.showsSeveralConnections }
+        let (several, _) = try text(await setup.model.reportPDF([ownA.id]))
+        #expect(several.contains("Organization A"))
+    }
+
+    @Test("Find a Device across connections names each match’s connection; the same serial in two organizations is listed for each")
+    func searchAcross() async throws {
+        let setup = try await SeveralConnectionsSetup("find-across")
+        setup.connections.allChoice.isChosen = true
+        await eventually("both in view") { setup.model.showsSeveralConnections }
+        await setup.model.refreshAll()
+        let serial = try #require(setup.model.results[try setup.tracked(setup.a).id]?.devices.first?.serial)
+        let matches = DeviceSearch.matches(serial, in: setup.model.searchSources())
+        #expect(Set(matches.compactMap(\.connectionName)) == ["Organization A", "Organization B"])
+    }
+
+    @Test("With one connection and nothing found, Search All Connections reads the others’ saved refreshes; a match opens in its connection")
+    func searchOthers() async throws {
+        let setup = try await SeveralConnectionsSetup("find-others")
+        let model = setup.model
+        let ownB = try setup.tracked(setup.b)
+        // B read once with All Connections, then only A in the window
+        setup.connections.allChoice.isChosen = true
+        await eventually("both in view") { model.showsSeveralConnections }
+        await model.refresh(ownB.id)
+        setup.connections.allChoice.isChosen = false
+        await eventually("only A") { !model.showsSeveralConnections }
+        let serial = try #require(setup.history.latest(for: ownB.id)?.devices.first?.serial)
+
+        #expect(model.searchSources().allSatisfy { $0.tracked.connectionID == setup.a.id })
+        #expect(model.canSearchOtherConnections)
+        let others = await model.otherConnectionsSources()
+        let match = try #require(DeviceSearch.matches(serial, in: others).first)
+        #expect(match.connectionName == "Organization B")
+
+        model.show(match)
+        await eventually("B’s Blueprint is open") { model.selection == .blueprint(ownB.id) }
+        #expect(setup.connections.activeID == setup.b.id)
+        #expect(model.deviceToShow?.tracked == ownB.id)
     }
 }
 }

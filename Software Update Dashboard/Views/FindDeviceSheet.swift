@@ -9,8 +9,10 @@ struct FindDeviceSheet: View {
     @State private var text = ""
     @State private var selected: DeviceSearch.Match.ID?
     @FocusState private var fieldFocused: Bool
+    /// “Search All Connections”: the other connections’ Blueprints, from their newest saved refresh.
+    @State private var others: [DeviceSearch.Source]?
 
-    private var matches: [DeviceSearch.Match] { DeviceSearch.matches(text, in: model.searchSources()) }
+    private var matches: [DeviceSearch.Match] { DeviceSearch.matches(text, in: model.searchSources() + (others ?? [])) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -31,12 +33,20 @@ struct FindDeviceSheet: View {
                 Spacer(minLength: 0)
             } else if matches.isEmpty {
                 ContentUnavailableView.search(text: text)
+                if others == nil && model.canSearchOtherConnections {
+                    HStack {
+                        Spacer()
+                        Button("Search All Connections") { Task { others = await model.otherConnectionsSources() } }
+                            .help("Also search the other connections’ tracked Blueprints, from their last saved refresh")
+                        Spacer()
+                    }
+                }
             } else {
                 List(matches, selection: $selected) { match in
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(match.device.name.isEmpty ? match.device.serial : match.device.name)
-                            Text("\(match.device.serial) · \(match.blueprintName)")
+                            Text(([match.device.serial] + [match.connectionName].compactMap { $0 } + [match.blueprintName]).joined(separator: " · "))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()

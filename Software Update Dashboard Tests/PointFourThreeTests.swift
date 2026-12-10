@@ -13,10 +13,11 @@ private func demoModel(_ name: String, history: StatusHistory? = nil) -> Dashboa
     return DashboardModel(connections: connections, history: history ?? StatusHistory(folder: TestFiles.folder(name)))
 }
 
-/// Gives way until `done` holds, at most about ten seconds.
+/// Gives way until `done` holds, at most about thirty seconds (the full
+/// run shares the main thread with tests that draw PDF reports).
 @MainActor
 private func wait(until done: () -> Bool) async {
-    let end = Date().addingTimeInterval(10)
+    let end = Date().addingTimeInterval(30)
     while !done() && Date() < end { try? await Task.sleep(for: .milliseconds(10)) }
 }
 
