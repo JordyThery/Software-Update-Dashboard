@@ -1,0 +1,316 @@
+import Foundation
+import Testing
+import JTKit
+import JTKitTestSupport
+@testable import Software_Update_Dashboard
+
+/// Two made-up organizations behind one `MockServer`: each host answered by
+/// its own JTKit demo Platform server holding Contoso’s software update
+/// samples, Apple’s release data comes from Demo Mode’s. A host can
+/// be made slow or made to refuse (403), one at a time.
+nonisolated final class TwoOrganizations: Sendable {
+    static let hostA = "org-a.sud-test.invalid"
+    static let hostB = "org-b.sud-test.invalid"
+    static let hostC = "org-c.sud-test.invalid"
+    static let hostD = "org-d.sud-test.invalid"
+
+    let mock: MockServer
+    private let router: Router
+
+    init(now: Date = Date()) {
+        let router = Router(now: now)
+        self.router = router
+        mock = MockServer { request in try router.respond(request) }
+    }
+
+    /// The host’s requests from now on wait this long (0: none).
+    func setDelay(_ seconds: TimeInterval, for host: String) { router.set { $0.delays[host] = seconds } }
+    /// The host refuses every request with 403 while on.
+    func setRefusing(_ on: Bool, for host: String) { router.set { if on { $0.refusing.insert(host) } else { $0.refusing.remove(host) } } }
+
+    /// The requests that reached a host.
+    func requests(to host: String) -> [RecordedRequest] { mock.requests.filter { $0.url.host() == host } }
+
+    /// Apple’s release data, read once from Demo Mode’s release server (JTKit’s demo network).
+    @MainActor static func releases() async throws -> AppleReleases.Catalog {
+        let demo = ConnectionsModel.preview(defaults: TestFiles.defaults("releases"))
+        demo.demo.isOn = true
+        return try await demo.appleReleases().catalog()
+    }
+
+    /// JTKit refuses to send its reserved demo IDs over anything but its demo
+    /// network, so the samples’ IDs are seen here under another made-up prefix.
+    static let reservedPrefix = DemoSamples.uuidPrefix
+    static let testPrefix = "11111111-0000-4000-8000-"
+
+    /// A sample ID as the app sees it.
+    static func outside(_ id: String) -> String {
+        id.replacingOccurrences(of: reservedPrefix, with: testPrefix, options: .caseInsensitive)
+    }
+
+    static func mapped(_ data: Data, from: String, to: String) -> Data {
+        guard let text = String(data: data, encoding: .utf8) else { return data }
+        return Data(text.replacingOccurrences(of: from, with: to, options: .caseInsensitive).utf8)
+    }
+
+    static func connection(_ name: String, host: String) -> Connection {
+        Connection(name: name, service: .jamfPlatform, region: .us, environmentID: UUID().uuidString.lowercased(),
+                   hostOverride: host, clientID: "client-\(host.prefix(5))")
+    }
+
+    private final class Router: @unchecked Sendable {
+        struct Switches {
+            var delays: [String: TimeInterval] = [:]
+            var refusing: Set<String> = []
+        }
+        private let lock = NSLock()
+        private var switches = Switches()
+        private var servers: [String: DemoJamfPlatformServer] = [:]
+        private let now: Date
+
+        init(now: Date) {
+            self.now = now
+        }
+
+        /// The host’s demo server, made on its first request.
+        private func server(for host: String) -> DemoJamfPlatformServer? {
+            let hosts = [TwoOrganizations.hostA, TwoOrganizations.hostB, TwoOrganizations.hostC, TwoOrganizations.hostD]
+            guard hosts.contains(host) else { return nil }
+            lock.lock()
+            defer { lock.unlock() }
+            if let made = servers[host] { return made }
+            let platform = DemoJamfPlatformServer()
+            DemoSoftwareUpdate.install(on: platform, now: now)
+            servers[host] = platform
+            return platform
+        }
+
+        func set(_ change: (inout Switches) -> Void) {
+            lock.lock()
+            change(&switches)
+            lock.unlock()
+        }
+
+        func respond(_ request: RecordedRequest) throws -> MockResponse {
+            let host = request.url.host() ?? ""
+            lock.lock()
+            let current = switches
+            lock.unlock()
+            guard let server = server(for: host) else { throw URLError(.cannotFindHost) }
+            var response: MockResponse
+            if current.refusing.contains(host) {
+                response = .json(403, #"{"httpStatus":403,"errors":[{"code":"FORBIDDEN","description":"Refused by the test"}]}"#)
+            } else {
+                let inside = URL(string: request.url.absoluteString.replacingOccurrences(
+                    of: TwoOrganizations.testPrefix, with: TwoOrganizations.reservedPrefix, options: .caseInsensitive)) ?? request.url
+                let answer = server.respond(to: DemoRequest(method: request.method, url: inside, headers: request.headers,
+                                                            body: TwoOrganizations.mapped(request.body, from: TwoOrganizations.testPrefix,
+                                                                                          to: TwoOrganizations.reservedPrefix)))
+                response = MockResponse(status: answer.status, headers: answer.headers,
+                                        body: TwoOrganizations.mapped(answer.body, from: TwoOrganizations.reservedPrefix,
+                                                                      to: TwoOrganizations.testPrefix))
+            }
+            response.delay = current.delays[host] ?? 0
+            return response
+        }
+    }
+}
+
+/// A dashboard on saved connections to the two organizations, read through the mock network.
+@MainActor
+struct SeveralConnectionsSetup {
+    let model: DashboardModel
+    let organizations: TwoOrganizations
+    let a: Connection
+    let b: Connection
+    let defaults: UserDefaults
+    let history: StatusHistory
+
+    static let iPads = "Contoso – iPad Update"
+    static let macs = "Contoso – Mac Update"
+
+    /// - Parameter tracked: per connection (0: a, 1: b), the Blueprints it tracks.
+    init(_ name: String, tracked: [(Int, String)] = [(0, iPads), (1, iPads)]) async throws {
+        let organizations = TwoOrganizations()
+        self.organizations = organizations
+        let a = TwoOrganizations.connection("Organization A", host: TwoOrganizations.hostA)
+        let b = TwoOrganizations.connection("Organization B", host: TwoOrganizations.hostB)
+        self.a = a
+        self.b = b
+        defaults = TestFiles.defaults(name)
+        let connections = ConnectionsModel.preview(defaults: defaults)
+        try connections.saved.save(AppConnection(connection: a), secrets: [.main: "secret-a"])
+        try connections.saved.save(AppConnection(connection: b), secrets: [.main: "secret-b"])
+        connections.activeID = a.id
+        connections.testSession = organizations.mock.session
+        let list = tracked.map { index, blueprint in
+            TrackedBlueprint(connectionID: index == 0 ? a.id : b.id,
+                             blueprintID: TwoOrganizations.outside(blueprint == Self.iPads ? DemoSoftwareUpdate.iPadBlueprintID
+                                                                                            : DemoSoftwareUpdate.macBlueprintID),
+                             blueprintName: blueprint)
+        }
+        TrackedBlueprintList.save(list, to: defaults)
+        let history = StatusHistory(folder: TestFiles.folder(name))
+        self.history = history
+        let catalog = try await TwoOrganizations.releases()
+        model = DashboardModel(connections: connections, history: history, releases: { catalog })
+    }
+
+    var connections: ConnectionsModel { model.connections }
+
+    func tracked(_ connection: Connection, _ name: String = iPads) throws -> TrackedBlueprint {
+        let all = TrackedBlueprintList.load(from: defaults)
+        return try #require(all.first { $0.connectionID == connection.id && $0.blueprintName == name })
+    }
+}
+
+/// Waits until `condition` holds (the model follows the connections on its own task); fails after 20 seconds.
+@MainActor
+func eventually(_ what: Comment, _ condition: () -> Bool) async {
+    for _ in 0..<2_000 {
+        if condition() { return }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    Issue.record("Never happened: \(what)")
+}
+
+@Suite("Several connections, step 1: one connection in view works as before", .serialized)
+@MainActor
+struct OneConnectionUnchangedTests {
+    @Test("Only the connection in use’s Blueprints are listed and read, from its own Jamf; another’s can’t be read")
+    func onlyInUse() async throws {
+        let setup = try await SeveralConnectionsSetup("one-in-use")
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        #expect(model.trackedBlueprints.map(\.id) == [ownA.id])
+        #expect(model.connectionIDsInView == [setup.a.id])
+        #expect(model.tracked(ownB.id) == nil)
+
+        await model.refresh(ownA.id)
+        #expect(model.errors[ownA.id] == nil)
+        let result = try #require(model.results[ownA.id])
+        #expect(result.devices.count > 0)
+        #expect(!setup.organizations.requests(to: TwoOrganizations.hostA).isEmpty)
+        #expect(setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+        #expect(model.snapshots(ownA.id).count == 1)
+
+        // a Blueprint of a connection not in view: nothing is read
+        await model.refresh(ownB.id)
+        #expect(model.results[ownB.id] == nil)
+        #expect(setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+    }
+
+    @Test("A switch of connection leaves nothing of the one before and goes back to the Overview")
+    func switchClears() async throws {
+        let setup = try await SeveralConnectionsSetup("one-switch")
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        let ownB = try setup.tracked(setup.b)
+        await model.refresh(ownA.id)
+        #expect(model.results[ownA.id] != nil)
+        model.selection = .blueprint(ownA.id)
+
+        setup.connections.activeID = setup.b.id
+        await eventually("the results of the connection before are gone") { model.results.isEmpty }
+        #expect(model.selection == .overview)
+        #expect(model.errors.isEmpty)
+        #expect(model.snapshots(ownA.id).isEmpty)
+        #expect(model.trackedBlueprints.map(\.id) == [ownB.id])
+
+        await model.refresh(ownB.id)
+        #expect(model.results[ownB.id] != nil)
+        #expect(!setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+
+        // and back: the history of the first is loaded again, nothing of the second stays
+        setup.connections.activeID = setup.a.id
+        await eventually("the history of the first is back") { model.snapshots(ownA.id).count == 1 }
+        #expect(model.results.isEmpty)
+        #expect(model.snapshots(ownB.id).isEmpty)
+    }
+
+    @Test("A read going on during a switch is stopped and its result dropped, never saved")
+    func switchDropsRunningRead() async throws {
+        let setup = try await SeveralConnectionsSetup("one-running")
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        setup.organizations.setDelay(0.3, for: TwoOrganizations.hostA)
+        let read = Task { await model.refresh(ownA.id) }
+        await eventually("the read started") { model.refreshing.contains(ownA.id) }
+        setup.connections.activeID = setup.b.id
+        await read.value
+        #expect(model.results[ownA.id] == nil)
+        #expect(setup.history.entries(for: ownA.id).isEmpty)
+        #expect(!model.refreshing.contains(ownA.id))
+    }
+
+    @Test("A rename keeps what was read; another environment drops it")
+    func renameKeepsEnvironmentDrops() async throws {
+        let setup = try await SeveralConnectionsSetup("one-rename")
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        await model.refresh(ownA.id)
+        var record = try #require(setup.connections.saved.record(id: setup.a.id))
+        record.connection.name = "Organization A, renamed"
+        try setup.connections.saved.save(record)
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(model.results[ownA.id] != nil)
+
+        record.connection.environmentID = UUID().uuidString.lowercased()
+        try setup.connections.saved.save(record)
+        await eventually("the results are dropped") { model.results[ownA.id] == nil }
+    }
+
+    @Test("Each connection’s own server time zone and Jamf Pro web address; the old calls answer for the connection in use")
+    func perConnectionSettings() async throws {
+        let setup = try await SeveralConnectionsSetup("one-settings")
+        let connections = setup.connections
+        var a = try #require(connections.saved.record(id: setup.a.id))
+        a.serverTimeZone = "Europe/Brussels"
+        a.connection.jamfProWebURL = "https://a.example.invalid"
+        try connections.saved.save(a)
+        var b = try #require(connections.saved.record(id: setup.b.id))
+        b.connection.jamfProWebURL = "https://b.example.invalid"
+        try connections.saved.save(b)
+
+        #expect(connections.serverTimeZone(for: setup.a.id).identifier == "Europe/Brussels")
+        #expect(connections.serverTimeZone(for: setup.b.id).secondsFromGMT() == 0)
+        #expect(connections.serverTimeZone.identifier == "Europe/Brussels")
+        #expect(connections.jamfProWebAddress(for: setup.b.id) == "https://b.example.invalid")
+        #expect(connections.jamfProWebAddress == "https://a.example.invalid")
+
+        let model = setup.model
+        let ownA = try setup.tracked(setup.a)
+        await model.refresh(ownA.id)
+        let devices = try #require(model.results[ownA.id]?.devices)
+        #expect(model.pages(of: devices, in: ownA.id).allSatisfy { $0.host() == "a.example.invalid" })
+        #expect(model.pages(of: devices, in: ownA.id) == model.pages(of: devices))
+        // a Blueprint not in view has no pages
+        #expect(model.pages(of: devices, in: try setup.tracked(setup.b).id).isEmpty)
+        // only the connection in view gets a client
+        #expect(try connections.client(for: setup.a.id) != nil)
+        #expect(try connections.client(for: setup.b.id) == nil)
+    }
+
+    @Test("Without the tests’ own session, a saved connection is still refused under tests: nothing reaches a server")
+    func stillRefused() async throws {
+        let setup = try await SeveralConnectionsSetup("one-refused")
+        setup.connections.testSession = nil
+        let ownA = try setup.tracked(setup.a)
+        await setup.model.refresh(ownA.id)
+        #expect(setup.model.results[ownA.id] == nil)
+        #expect(setup.model.errors[ownA.id] != nil)
+        #expect(setup.organizations.mock.requests.isEmpty)
+    }
+
+    @Test("The first reads read the connection in use’s Blueprints only, one after another")
+    func firstReads() async throws {
+        let setup = try await SeveralConnectionsSetup("one-first", tracked: [(0, SeveralConnectionsSetup.iPads), (0, SeveralConnectionsSetup.macs),
+                                                                        (1, SeveralConnectionsSetup.iPads)])
+        let model = setup.model
+        model.readFirstTime()
+        await eventually("both of A are read") { model.results.count == 2 && !model.isReadingAll }
+        #expect(Set(model.results.keys) == Set(model.trackedBlueprints.map(\.id)))
+        #expect(setup.organizations.requests(to: TwoOrganizations.hostB).isEmpty)
+    }
+}

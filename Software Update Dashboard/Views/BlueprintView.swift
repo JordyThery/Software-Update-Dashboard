@@ -279,7 +279,7 @@ struct DashboardView: View {
                 RuleSection(model: model, result: result, sheet: $sheet)
                 ForEach(result.problems, id: \.self) { WarningLabel($0).font(.callout) }
                 // a refresh found the status times one setting’s offset away from the last contacts
-                if model.connections.serverTimeZoneLooksWrong {
+                if model.connections.serverTimeZoneLooksWrong(for: result.tracked.connectionID) {
                     HStack(spacing: 12) {
                         WarningLabel(ConnectionsModel.serverTimeZoneLine).font(.callout)
                         SettingsTabLink(SettingsTabName.connections) { Text("Open Connections Settings…") }

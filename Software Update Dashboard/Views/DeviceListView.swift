@@ -186,7 +186,7 @@ struct DeviceListView: View {
     }
 
     private func pages(_ ids: Set<DeviceStatus.ID>) -> [URL] {
-        model.pages(of: result.devices.filter { ids.contains($0.id) })
+        model.pages(of: result.devices.filter { ids.contains($0.id) }, in: result.tracked.id)
     }
 
     private func inspect(_ ids: Set<DeviceStatus.ID>) {
@@ -215,7 +215,7 @@ struct DeviceDetailView: View {
             }
             Section("Device") {
                 LabeledContent("Serial number", value: device.serial)
-                if let page = model.pages(of: [device]).first {
+                if let page = model.pages(of: [device], in: result.tracked.id).first {
                     Button("Open in Jamf Pro") { model.open([page]) }
                         .help("Opens the device’s page in Jamf Pro in your browser, read-only")
                 } else {
@@ -385,12 +385,12 @@ struct DeviceDetailView: View {
         }
         .formStyle(.grouped)
         .sheet(isPresented: $showsStatusItems) {
-            StatusItemsView(model: model, device: device)
+            StatusItemsView(model: model, device: device, connectionID: result.tracked.connectionID)
         }
     }
 
     private var failureText: String? {
-        DeviceDetailText.failures(count: device.failureCount, time: device.errorTime, serverTimeZone: model.connections.serverTimeZone)
+        DeviceDetailText.failures(count: device.failureCount, time: device.errorTime, serverTimeZone: model.connections.serverTimeZone(for: result.tracked.connectionID))
     }
 
     /// Apple dates a release by its day: “26 Oct 2026”, without a time,

@@ -114,9 +114,52 @@ final class ConnectionsModel {
         activeID.flatMap { saved.record(id: $0) }
     }
 
+    // MARK: The connections in view
+
+    /// The connections the dashboard shows: the connection in use (the demo
+    /// one in Demo Mode).
+    var connectionsInView: [Connection] {
+        if demoChoice.isActive { return demoChoice.inUse }
+        return activeRecord.map { [$0.connection] } ?? []
+    }
+
+    /// A connection in view by its ID; nil for any other.
+    func connectionInView(id: UUID) -> Connection? {
+        connectionsInView.first { $0.id == id }
+    }
+
+    private func isDemoConnection(_ id: UUID) -> Bool {
+        demoChoice.isActive && demoChoice.connections.contains { $0.id == id }
+    }
+
+    /// What says which tenant a connection reads (the region, environment,
+    /// host and API client), never its name, so a rename keeps every result.
+    func key(for connection: Connection) -> String {
+        let tenant = [connection.region.rawValue, connection.environmentID, connection.hostOverride, connection.clientID]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return ([connection.id.uuidString] + tenant + ["\(demoChoice.isActive)"]).joined(separator: " ")
+    }
+
+    /// The key of a connection in view; nil when it isn’t in view.
+    func key(forID id: UUID) -> String? {
+        connectionInView(id: id).map(key(for:))
+    }
+
+    /// Changes whenever a connection in view does, or the connections in view.
+    var viewKey: String {
+        let keys = connectionsInView.map(key(for:))
+        return keys.isEmpty ? "none" : keys.joined(separator: "|")
+    }
+
     /// The time zone Jamf Pro writes status item times in.
     var serverTimeZone: TimeZone {
-        demoChoice.isActive ? TimeZone(identifier: demoServerTimeZone ?? "UTC") ?? .gmt : activeRecord?.timeZone ?? .gmt
+        connectionInUse.map { serverTimeZone(for: $0.id) } ?? .gmt
+    }
+
+    /// The time zone a connection’s Jamf Pro writes status item times in.
+    func serverTimeZone(for id: UUID) -> TimeZone {
+        if isDemoConnection(id) { return TimeZone(identifier: demoServerTimeZone ?? "UTC") ?? .gmt }
+        return saved.record(id: id)?.timeZone ?? .gmt
     }
 
     /// Demo Mode’s server time zone, set by the “Server Time Zone Set Wrong”
@@ -134,11 +177,18 @@ final class ConnectionsModel {
     /// After a refresh of the connection in use: remembers or forgets that
     /// its server time zone looks wrong.
     func noteServerTimeZone(looksWrong: Bool) {
-        if demoChoice.isActive {
+        guard let id = connectionInUse?.id else { return }
+        noteServerTimeZone(looksWrong: looksWrong, for: id)
+    }
+
+    /// After a refresh of a connection’s Blueprint: remembers or forgets
+    /// that its server time zone looks wrong.
+    func noteServerTimeZone(looksWrong: Bool, for id: UUID) {
+        if isDemoConnection(id) {
             demoServerTimeZoneLooksWrong = looksWrong && demoServerTimeZone != nil
             return
         }
-        guard let record = activeRecord else { return }
+        guard let record = saved.record(id: id) else { return }
         serverTimeZoneWarnings[record.id] = looksWrong ? record.serverTimeZone : nil
     }
 
@@ -154,9 +204,14 @@ final class ConnectionsModel {
     /// Blueprint’s dashboard says so too. In Demo Mode only in the “Server
     /// Time Zone Set Wrong” Demo Situation.
     var serverTimeZoneLooksWrong: Bool {
-        if demoChoice.isActive { return demoServerTimeZoneLooksWrong }
-        guard let record = activeRecord else { return false }
-        return serverTimeZoneWarning(forID: record.id) != nil
+        guard let id = connectionInUse?.id else { return false }
+        return serverTimeZoneLooksWrong(for: id)
+    }
+
+    /// A connection’s server time zone looks wrong.
+    func serverTimeZoneLooksWrong(for id: UUID) -> Bool {
+        if isDemoConnection(id) { return demoServerTimeZoneLooksWrong }
+        return serverTimeZoneWarning(forID: id) != nil
     }
 
     /// The dashboard’s line for it.
@@ -166,34 +221,47 @@ final class ConnectionsModel {
     /// The Jamf Pro web address of the connection in use, for Open in Jamf
     /// Pro; Demo Mode’s names no real server. Nil when none is set.
     var jamfProWebAddress: String? {
-        if demoChoice.isActive { return JamfProPages.demoAddress }
-        let address = activeRecord?.connection.jamfProWebURL.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        connectionInUse.flatMap { jamfProWebAddress(for: $0.id) }
+    }
+
+    /// A connection’s Jamf Pro web address; nil when none is set.
+    func jamfProWebAddress(for id: UUID) -> String? {
+        if isDemoConnection(id) { return JamfProPages.demoAddress }
+        let address = saved.record(id: id)?.connection.jamfProWebURL.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return address.isEmpty ? nil : address
     }
 
-    /// Changes whenever the connection in use does, so views read again:
-    /// what says which tenant it reads (the region, environment, host and
-    /// API client), never its name, so a rename keeps every result.
+    /// Changes whenever the connection in use does, so views read again
+    /// (`key(for:)`: never its name, so a rename keeps every result).
     var inUseKey: String {
-        guard let connection = connectionInUse else { return "none" }
-        let tenant = [connection.region.rawValue, connection.environmentID, connection.hostOverride, connection.clientID]
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-        return ([connection.id.uuidString] + tenant + ["\(demoChoice.isActive)"]).joined(separator: " ")
+        connectionInUse.map(key(for:)) ?? "none"
     }
 
     // MARK: Clients
 
     /// A read-only client for the connection in use; nil without one.
     func client() throws -> JamfPlatform.Client? {
-        if demoChoice.isActive, let connection = demoChoice.selected, let source = demo.source(for: connection) {
+        guard let id = connectionInUse?.id else { return nil }
+        return try client(for: id)
+    }
+
+    /// A read-only client for a connection in view; nil for any other.
+    func client(for id: UUID) throws -> JamfPlatform.Client? {
+        guard let connection = connectionInView(id: id) else { return nil }
+        if isDemoConnection(id) {
+            guard let source = demo.source(for: connection) else { return nil }
             let recorder = RequestRecorder(session: source.session, log: activityLog, service: connection.service.displayName,
                                            connection: connection.name, waits: waits)
             return try JamfPlatform.Client(connection: source.connection, secret: source.secret, recorder: recorder,
                                            permits: Self.permits, maxConcurrent: Self.maxConcurrent, rateLimit: Self.rateLimit)
         }
-        guard let record = activeRecord else { return nil }
+        guard let record = saved.record(id: id) else { return nil }
         return try client(for: record, typedSecret: nil)
     }
+
+    /// Unit tests only: the session saved connections are read through
+    /// instead of the one that refuses them (JTKit’s `MockServer`).
+    @ObservationIgnored var testSession: URLSession?
 
     /// Apple’s release data, on the demo network in demo mode. No User-Agent of
     /// its own: JTKit’s names the app and its version, as Jamf’s guidelines ask.
@@ -219,7 +287,7 @@ final class ConnectionsModel {
 
     private func client(for record: AppConnection, typedSecret: String?) throws -> JamfPlatform.Client {
         let secret = try typedSecret ?? saved.requiredSecret(for: record.connection)
-        let recorder = RequestRecorder(session: session, log: activityLog, service: record.connection.service.displayName,
+        let recorder = RequestRecorder(session: (TestRun.isActive ? testSession : nil) ?? session, log: activityLog, service: record.connection.service.displayName,
                                        connection: record.connection.name, waits: waits)
         return try JamfPlatform.Client(connection: record.connection, secret: { secret }, recorder: recorder,
                                        permits: Self.permits, maxConcurrent: Self.maxConcurrent, rateLimit: Self.rateLimit)

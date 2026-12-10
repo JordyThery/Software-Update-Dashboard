@@ -417,7 +417,7 @@ struct CacheDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $showsStatusItems) {
-            StatusItemsView(model: model, name: row.name, managementID: row.managementID)
+            StatusItemsView(model: model, name: row.name, managementID: row.managementID, connectionID: model.connectionID)
         }
     }
 

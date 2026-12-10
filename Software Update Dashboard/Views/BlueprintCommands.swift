@@ -140,7 +140,7 @@ struct DeviceCommands: Commands {
     @FocusedValue(\.deviceSelection) private var selection
     @FocusedValue(\.blueprintFocus) private var focus
 
-    private var pages: [URL] { selection.map { $0.model.pages(of: $0.devices) } ?? [] }
+    private var pages: [URL] { selection.map { $0.model.pages(of: $0.devices, in: $0.trackedID) } ?? [] }
 
     var body: some Commands {
         CommandMenu("Device") {
