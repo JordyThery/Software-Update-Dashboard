@@ -33,6 +33,8 @@ struct OverviewView: View {
                             ConnectionSection(model: model, connectionID: id, exportReport: { exportConnection(id) })
                         }
                     }
+                    // the dashboard’s readable width: each section’s buttons stay by its cards
+                    .frame(maxWidth: 1000, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(20)
                 }
@@ -215,6 +217,10 @@ struct BlueprintCard: View {
                         .font(.callout)
                     }
                     ProgressBar(counts: latest.counts)
+                    // the bar’s other groups in words, not by colour alone
+                    if let line = latest.counts.barGroupsLine {
+                        Text(line).font(.caption).foregroundStyle(.secondary)
+                    }
                     if model.errors[tracked.id] != nil {
                         WarningLabel("The last refresh stopped; showing an earlier one").font(.callout)
                     }

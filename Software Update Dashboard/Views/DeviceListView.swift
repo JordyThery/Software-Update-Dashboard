@@ -44,11 +44,14 @@ struct DeviceListView: View {
                 HStack(spacing: 3) {
                     Text(device.targetVersion ?? (device.category == .targetUnknown ? "Unknown" : "–"))
                     // not by color alone: a symbol, a help tag and the spoken label say it too
+                    // the warning is the symbol’s colour; the version stays readable in the normal colour
                     if limited {
-                        Image(systemName: "exclamationmark.triangle").imageScale(.small).accessibilityHidden(true)
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.multicolor)
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
                     }
                 }
-                .foregroundStyle(limited ? .orange : .primary)
                 .help([limited ? DeviceDetailText.hardwareLimit(device) : nil, device.targetReason].compactMap { $0 }.joined(separator: "\n"))
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(device.targetVersion ?? (device.category == .targetUnknown ? "Unknown" : "None"))

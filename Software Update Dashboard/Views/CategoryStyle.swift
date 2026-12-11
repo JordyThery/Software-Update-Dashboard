@@ -41,7 +41,33 @@ extension ProgressGroup {
     }
 }
 
+extension ProgressGroup {
+    /// A count of the group as a card’s line says it: “5 need attention”.
+    func countText(_ count: Int) -> String {
+        switch self {
+        case .onTarget: "\(count) on target"
+        case .updating: "\(count) updating"
+        case .needsAttention: count == 1 ? "1 needs attention" : "\(count) need attention"
+        case .noActivity: "\(count) no activity"
+        case .excluded: "\(count) not updatable"
+        }
+    }
+}
+
 extension CategoryCounts {
+    /// The line under an Overview card’s bar: the bar’s groups that aren’t
+    /// zero, other than on target (the card says that above it), e.g.
+    /// “5 need attention · 3 not updatable”; nil when there are none.
+    var barGroupsLine: String? {
+        let parts = ProgressGroup.allCases
+            .filter { $0 != .onTarget }
+            .compactMap { group -> String? in
+                let count = group.count(in: self)
+                return count > 0 ? group.countText(count) : nil
+            }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     /// “72%”, “99.6%” or “–” (`shareText`).
     var percentText: String {
         percentOnTarget.map { Self.shareText($0) } ?? "–"

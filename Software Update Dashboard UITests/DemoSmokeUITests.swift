@@ -252,6 +252,49 @@ final class DemoSmokeUITests: JTKitUITestCase {
         XCTAssertTrue(waitForGone(anyContaining("couldn’t be read"), timeout: 60), "The failure stayed after Sample Data")
     }
 
+    /// Find a Device with All Connections (Demo): it starts on All
+    /// Connections and finds Contoso Europe's Mac; This Connection
+    /// (Contoso) doesn't, and Search All Connections finds it again.
+    func test19FindDeviceScope() {
+        chooseAllConnections()
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20), "All Connections didn't open")
+        XCTAssertTrue(anyContaining("updatable on target").waitForExistence(timeout: 30), "The overview shows no progress")
+        tap(app.menuBars.menuBarItems["Device"])
+        tap(app.menuItems["Find a Device…"])
+        XCTAssertTrue(anyContaining("in all connections").waitForExistence(timeout: 10), "Find a Device doesn't start on All Connections")
+        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "Serial number or name")).firstMatch
+        type("Office Mac 01", into: field)
+        // a match's name in the list, not the field's own text
+        let match = app.descendants(matching: .any).matching(NSPredicate(
+            format: "elementType != %d AND (label BEGINSWITH %@ OR value BEGINSWITH %@)",
+            XCUIElement.ElementType.textField.rawValue, "Office Mac 01", "Office Mac 01")).firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 10), "All Connections doesn't find Contoso Europe's Mac")
+        tap(app.radioButtons["This Connection"].firstMatch)
+        XCTAssertTrue(anyContaining("in Contoso (Demo)").waitForExistence(timeout: 10), "The hint doesn't name the connection")
+        XCTAssertTrue(waitForGone(match, timeout: 10), "This Connection still lists Contoso Europe's Mac")
+        tap(app.buttons["Search All Connections"].firstMatch)
+        XCTAssertTrue(match.waitForExistence(timeout: 10), "Search All Connections doesn't find it again")
+        tap(app.buttons["Cancel"].firstMatch)
+    }
+
+    /// Content Caches with All Connections (Demo): a line per organization,
+    /// both organizations' caches in one table with the single page's
+    /// columns, and the filter next to the count.
+    func test20AllConnectionsCaches() {
+        chooseAllConnections()
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20), "All Connections didn't open")
+        openSidebar("Content Caches")
+        XCTAssertTrue(deviceRow("Studio Mac 05").waitForExistence(timeout: 30), "Contoso's caches aren't listed")
+        XCTAssertTrue(deviceRow("Office Mac 01").waitForExistence(timeout: 30), "Contoso Europe's caches aren't listed")
+        XCTAssertTrue(app.groups.matching(NSPredicate(format: "label BEGINSWITH %@", "Contoso Europe (Demo),")).firstMatch.exists,
+                      "Contoso Europe has no line")
+        XCTAssertTrue(deviceRow("72%").exists, "The table has no Pressure")
+        tap(app.radioButtons["Needs Attention"].firstMatch)
+        XCTAssertTrue(waitForGone(deviceRow("Office Mac 01"), timeout: 10), "The filter didn't hide the caches that are OK")
+        XCTAssertTrue(deviceRow("Studio Mac 05").exists, "The filter hid a cache with a warning")
+        tap(app.radioButtons["All"].firstMatch)
+    }
+
     // MARK: Helpers
 
     /// Connection › All Connections (Demo).

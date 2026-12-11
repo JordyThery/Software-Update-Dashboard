@@ -5,6 +5,19 @@ import JTKit
 /// Blueprints, from each one’s last refresh (this session’s, else the
 /// newest in its history). Sends nothing to Jamf.
 nonisolated enum DeviceSearch {
+    /// Where Find a Device searches, when there is more than one connection.
+    enum Scope: String, CaseIterable, Sendable, Identifiable {
+        case thisConnection = "This Connection"
+        case allConnections = "All Connections"
+        var id: String { rawValue }
+    }
+
+    /// The line under Find a Device’s field, naming the scope: one
+    /// connection by name, or all of them (nil).
+    static func hint(connection: String?) -> String {
+        "Searches the last refresh of every tracked Blueprint in \(connection ?? "all connections"); nothing is read from Jamf."
+    }
+
     struct Source: Sendable {
         var tracked: TrackedBlueprint
         var devices: [DeviceStatus]

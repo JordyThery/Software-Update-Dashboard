@@ -1197,11 +1197,18 @@ final class DashboardModel {
     }
 
     /// The tracked Blueprints of the saved connections the window doesn’t
-    /// show. Not in Demo Mode: its other organization’s Blueprints have no
-    /// saved refresh until it is read, so All Connections (Demo) searches both.
+    /// show. In Demo Mode the other organization’s demo Blueprints: they
+    /// have a saved refresh once they were read in this session.
     private var trackedElsewhere: [TrackedBlueprint] {
-        guard !isDemo else { return [] }
         let inView = Set(connectionIDsInView)
+        if isDemo {
+            let held = heldBlueprints.filter { !inView.contains($0.connectionID) }
+            let heldIDs = Set(connectionIDsHeld)
+            let rest = connections.demoChoice.connections
+                .filter { !inView.contains($0.id) && !heldIDs.contains($0.id) }
+                .flatMap { TrackedBlueprintList.demo(connectionID: $0.id) }
+            return held + rest
+        }
         let savedIDs = Set(connections.saved.records.map(\.id))
         return saved.filter { !inView.contains($0.connectionID) && savedIDs.contains($0.connectionID) }
     }
@@ -1209,14 +1216,43 @@ final class DashboardModel {
     /// Find a Device can also search the other connections’ Blueprints.
     var canSearchOtherConnections: Bool { !trackedElsewhere.isEmpty }
 
-    /// Find a Device’s “Search All Connections”: the other connections’
+    /// Find a Device offers its scope (This Connection, All Connections)
+    /// when there is more than one connection.
+    var offersFindScope: Bool { savedConnectionCount >= 2 }
+
+    /// The scope Find a Device starts with: what the window shows.
+    var findScopeStart: DeviceSearch.Scope { showsSeveralConnections ? .allConnections : .thisConnection }
+
+    /// Find a Device’s “This Connection”: the connection in use, else the
+    /// first in view.
+    var findConnectionID: UUID? {
+        let inView = connectionIDsInView
+        return connectionID.flatMap { inView.contains($0) ? $0 : nil } ?? inView.first
+    }
+
+    /// What Find a Device searches without reading anything: This
+    /// Connection’s tracked Blueprints, or every one in view (All
+    /// Connections adds `otherConnectionsSources`).
+    func searchSources(_ scope: DeviceSearch.Scope) -> [DeviceSearch.Source] {
+        let all = searchSources()
+        guard scope == .thisConnection, let id = findConnectionID else { return all }
+        return all.filter { $0.tracked.connectionID == id }
+    }
+
+    /// The line under Find a Device’s field: what it searches.
+    func findHint(_ scope: DeviceSearch.Scope) -> String {
+        DeviceSearch.hint(connection: scope == .allConnections && offersFindScope ? nil : findConnectionID.map(connectionName))
+    }
+
+    /// Find a Device’s “All Connections”: the other connections’
     /// Blueprints, from their newest saved refresh (read off the main
     /// thread); nothing is read from Jamf.
     func otherConnectionsSources() async -> [DeviceSearch.Source] {
         guard let history else { return [] }
         let list = trackedElsewhere
+        let every = isDemo ? connections.demoChoice.connections : connections.saved.records.map(\.connection)
         let names = Dictionary(list.map { tracked in
-            (tracked.connectionID, connections.saved.record(id: tracked.connectionID).map { ConnectionMenuText.name(of: $0.connection) } ?? "")
+            (tracked.connectionID, every.first { $0.id == tracked.connectionID }.map { ConnectionMenuText.name(of: $0) } ?? "")
         }) { first, _ in first }
         let latest = await Task.detached(priority: .utility) { list.map { history.latest(for: $0.id) } }.value
         return zip(list, latest).map { tracked, last in

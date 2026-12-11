@@ -76,7 +76,7 @@ struct ContentView: View {
                 Button {
                     sheet = .findDevice
                 } label: {
-                    Label("Find a Device", systemImage: "magnifyingglass")
+                    Label("Find a Device", systemImage: "location.magnifyingglass")
                 }
                 .help("Find a device by serial number or name in every tracked Blueprint (⇧⌘F)")
                 .disabled(model.trackedBlueprints.isEmpty)

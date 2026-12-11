@@ -229,6 +229,38 @@ struct NotificationSheet: View {
     private var isDemo: Bool { model.connections.demoChoice.isActive }
 
     var body: some View {
+        SheetFrame(title: "Notifications for “\(model.tracked(trackedID)?.blueprintName ?? "This Blueprint")”", systemImage: "bell") {
+            form
+        } footer: {
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Save") {
+                let rule = NotificationRule(shareLevel: shareOn ? level : nil, failedOrStuck: failedOrStuck)
+                Task {
+                    await model.notifier.setRule(rule, for: trackedID, demo: isDemo)
+                    // a refused permission stays on screen
+                    if model.notifier.problem(demo: isDemo) == nil || !rule.isOn { dismiss() } else { savedRule = rule }
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+        }
+        .frame(width: 440)
+        // turned off in System Settings: said as soon as the sheet opens
+        .task { await model.notifier.checkPermission(demo: isDemo) }
+        // back from System Settings: checked again, as Open at login is
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.notifier.checkPermission(demo: isDemo) }
+        }
+        .onAppear {
+            let rule = model.notifier.rule(for: trackedID, demo: isDemo)
+            shareOn = rule.shareLevel != nil
+            level = rule.shareLevel ?? NotificationRule.defaultLevel
+            failedOrStuck = rule.failedOrStuck
+        }
+    }
+
+    private var form: some View {
         Form {
             Section {
                 Toggle("When the share on target crosses a level", isOn: $shareOn)
@@ -236,7 +268,7 @@ struct NotificationSheet: View {
                     .disabled(!shareOn)
                 Toggle("When devices are newly failed or stuck", isOn: $failedOrStuck)
             } header: {
-                Text("Notify Me for “\(model.tracked(trackedID)?.blueprintName ?? "This Blueprint")”")
+                Text("Notify Me")
             } footer: {
                 Text(isDemo ? "Demo Mode sends no notifications: the activity log shows what it would have sent."
                      : "Only a change between two refreshes notifies, never the first refresh.")
@@ -253,31 +285,8 @@ struct NotificationSheet: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
-        // turned off in System Settings: said as soon as the sheet opens
-        .task { await model.notifier.checkPermission(demo: isDemo) }
-        // back from System Settings: checked again, as Open at login is
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await model.notifier.checkPermission(demo: isDemo) }
-        }
-        .onAppear {
-            let rule = model.notifier.rule(for: trackedID, demo: isDemo)
-            shareOn = rule.shareLevel != nil
-            level = rule.shareLevel ?? NotificationRule.defaultLevel
-            failedOrStuck = rule.failedOrStuck
-        }
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    let rule = NotificationRule(shareLevel: shareOn ? level : nil, failedOrStuck: failedOrStuck)
-                    Task {
-                        await model.notifier.setRule(rule, for: trackedID, demo: isDemo)
-                        // a refused permission stays on screen
-                        if model.notifier.problem(demo: isDemo) == nil || !rule.isOn { dismiss() } else { savedRule = rule }
-                    }
-                }
-            }
-        }
+        // the sheet is as tall as its form: no scrolling inside it
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

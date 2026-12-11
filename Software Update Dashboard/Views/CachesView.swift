@@ -65,12 +65,12 @@ private enum ByteText {
 /// Blueprints that send Apple’s content caching declaration. Read only.
 struct CachesView: View {
     @Bindable var model: DashboardModel
-    @State private var selection: CacheRow.ID?
-    @State private var sortOrder = [KeyPathComparator(\CacheRow.healthRank, order: .reverse)]
+    @State private var selection: ConnectionCacheRow.ID?
+    @State private var sortOrder = [KeyPathComparator(\ConnectionCacheRow.healthRank, order: .reverse)]
 
     private var caches: CachesModel { model.caches }
 
-    private var rows: [CacheRow] {
+    private var rows: [ConnectionCacheRow] {
         let all = caches.latest?.caches ?? []
         let filtered = all.filter { row in
             switch caches.filter {
@@ -79,10 +79,10 @@ struct CachesView: View {
             case .unplanned: row.isUnplanned
             }
         }.filter { row in caches.siteFilter.map { $0.site == row.site } ?? true }
-        return filtered.sorted(using: sortOrder)
+        return filtered.map { ConnectionCacheRow(row: $0) }.sorted(using: sortOrder)
     }
 
-    private var selected: CacheRow? { selection.flatMap { id in caches.latest?.caches.first { $0.id == id } } }
+    private var selected: CacheRow? { selection.flatMap { id in caches.latest?.caches.first { ConnectionCacheRow(row: $0).id == id } } }
 
     var body: some View {
         Group {
@@ -153,14 +153,6 @@ struct CachesView: View {
         .navigationTitle("Content Caches")
         .navigationSubtitle(caches.latest.map { "Read \($0.date.formatted(.relative(presentation: .named)))" } ?? "")
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Show", selection: Binding(get: { caches.filter }, set: { caches.filter = $0 })) {
-                    ForEach(CacheFilter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(!caches.hasCaches)
-            }
             ToolbarItem {
                 if caches.isSweeping {
                     Button {
@@ -204,17 +196,16 @@ struct CachesView: View {
                     }
                 }
             }
-            HStack(alignment: .firstTextBaseline) {
-                Text("Caches").font(.headline).accessibilityAddTraits(.isHeader)
+            CachesHeaderRow(count: "\(rows.count) of \(Plural.count(latest.caches.count, "cache"))",
+                            filter: Binding(get: { caches.filter }, set: { caches.filter = $0 }),
+                            hasCaches: caches.hasCaches) {
                 if let site = caches.siteFilter {
                     // from a Blueprint’s “by site” line: say so, and how to see them all
                     Text("in \(site.name)").foregroundStyle(.secondary)
                     Button("Show All Sites") { caches.siteFilter = nil }.buttonStyle(.link)
                 }
-                Spacer()
-                Text("\(rows.count) of \(Plural.count(latest.caches.count, "cache"))").foregroundStyle(.secondary).monospacedDigit()
             }
-            CachesTable(rows: rows, selection: $selection, sortOrder: $sortOrder)
+            CachesTable(rows: rows, showsConnection: false, selection: $selection, sortOrder: $sortOrder)
                 .overlay {
                     if rows.isEmpty && !latest.caches.isEmpty {
                         NoMatchingCaches(filter: caches.filter) { caches.filter = .all; caches.siteFilter = nil }
@@ -338,19 +329,29 @@ struct NoMatchingCaches: View {
     }
 }
 
+/// The caches table of both pages: one connection’s, and All Connections’
+/// with a Connection column first.
 struct CachesTable: View {
-    let rows: [CacheRow]
-    @Binding var selection: CacheRow.ID?
-    @Binding var sortOrder: [KeyPathComparator<CacheRow>]
+    let rows: [ConnectionCacheRow]
+    /// All Connections: which connection each cache belongs to.
+    let showsConnection: Bool
+    @Binding var selection: ConnectionCacheRow.ID?
+    @Binding var sortOrder: [KeyPathComparator<ConnectionCacheRow>]
 
     var body: some View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
-            TableColumn("Health", value: \.healthRank) { row in
+            if showsConnection {
+                TableColumn("Connection", value: \.connectionName) { Text($0.connectionName) }
+                    .width(min: 100, ideal: 140)
+            }
+            TableColumn("Health", value: \.healthRank) { item in
+                let row = item.row
                 CacheHealthLabel(level: row.health.level)
                     .help(row.health.reasons.joined(separator: "\n"))
             }
             .width(min: 80, ideal: 90)
-            TableColumn("Mac", value: \.name) { row in
+            TableColumn("Mac", value: \.name) { item in
+                let row = item.row
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.name)
                     if row.isUnplanned { Text("No caching Blueprint").font(.caption).foregroundStyle(.secondary) }
@@ -359,12 +360,14 @@ struct CachesTable: View {
             .width(min: 120, ideal: 160)
             TableColumn("Site", value: \.siteText) { Text($0.siteText) }
                 .width(min: 80, ideal: 120)
-            TableColumn("Last Contact", value: \.contactSort) { row in
+            TableColumn("Last Contact", value: \.contactSort) { item in
+                let row = item.row
                 Text(row.lastContact.map { $0.formatted(.relative(presentation: .named)) } ?? "–")
                     .help(row.lastContact?.formatted(date: .abbreviated, time: .shortened) ?? "")
             }
             .width(min: 90, ideal: 110)
-            TableColumn("Used", value: \.usedSort) { row in
+            TableColumn("Used", value: \.usedSort) { item in
+                let row = item.row
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.limit.map { "\(bytesText(row.used)) of \(bytesText($0))" } ?? bytesText(row.used)).monospacedDigit()
                     if let share = row.usedShare {
@@ -373,18 +376,19 @@ struct CachesTable: View {
                 }
             }
             .width(min: 110, ideal: 140)
-            TableColumn("Pressure", value: \.pressureSort) { row in
-                Text(row.pressure.map { "\($0)%" } ?? "–").monospacedDigit()
+            TableColumn("Pressure", value: \.pressureSort) { item in
+                Text(item.row.pressure.map { "\($0)%" } ?? "–").monospacedDigit()
             }
             .width(min: 60, ideal: 70)
-            TableColumn("Served", value: \.servedSort) { Text(bytesText($0.savings.served)).monospacedDigit() }
+            TableColumn("Served", value: \.servedSort) { Text(bytesText($0.row.savings.served)).monospacedDigit() }
                 .width(min: 70, ideal: 90)
-            TableColumn("Saved", value: \.savedSort) { row in
+            TableColumn("Saved", value: \.savedSort) { item in
+                let row = item.row
                 Text(bytesText(row.savings.saved)).monospacedDigit()
                     .help(row.savings.since.map { "Since \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
             }
             .width(min: 70, ideal: 90)
-            TableColumn("Top Content", value: \.topSort) { Text($0.topCategory?.name ?? "–") }
+            TableColumn("Top Content", value: \.topSort) { Text($0.row.topCategory?.name ?? "–") }
                 .width(min: 90, ideal: 120)
         }
     }
