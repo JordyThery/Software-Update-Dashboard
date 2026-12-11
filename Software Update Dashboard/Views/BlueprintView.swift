@@ -21,6 +21,8 @@ struct BlueprintView: View {
     @State private var export: TextExportDocument?
     @State private var exportName = ""
     @State private var exportType: UTType = .plainText
+    /// Why the last CSV or summary export couldn’t be saved.
+    @State private var exportProblem: String?
     /// A readiness count opened on the dashboard: the device list shows those devices.
     @State private var readiness: ReadinessCheck?
 
@@ -50,7 +52,7 @@ struct BlueprintView: View {
                 } description: {
                     Text("The Blueprint hasn’t been read yet.")
                 } actions: {
-                    Button("Refresh") { Task { await model.refresh(tracked.id) } }
+                    Button("Refresh") { Task { await model.refreshAnnouncing(tracked.id) } }
                 }
             } else if let error = model.errors[tracked.id] {
                 ContentUnavailableView {
@@ -59,7 +61,7 @@ struct BlueprintView: View {
                 } description: {
                     Text(error)
                 } actions: {
-                    Button("Try Again") { Task { await model.refresh(tracked.id) } }
+                    Button("Try Again") { Task { await model.refreshAnnouncing(tracked.id) } }
                 }
             } else {
                 ContentUnavailableView {
@@ -67,7 +69,7 @@ struct BlueprintView: View {
                 } description: {
                     Text("Read the Blueprint’s software update and the devices in its scope from Jamf.")
                 } actions: {
-                    Button("Refresh") { Task { await model.refresh(tracked.id) } }
+                    Button("Refresh") { Task { await model.refreshAnnouncing(tracked.id) } }
                 }
             }
         }
@@ -91,7 +93,7 @@ struct BlueprintView: View {
             // a refresh that stopped keeps the previous one on screen: say so
             if let result = model.results[tracked.id], !model.refreshing.contains(tracked.id) {
                 if let error = model.errors[tracked.id] {
-                    RefreshStoppedBanner(error: error, shown: result.date) { Task { await model.refresh(tracked.id) } }
+                    RefreshStoppedBanner(error: error, shown: result.date) { Task { await model.refreshAnnouncing(tracked.id) } }
                 } else if !result.counts.isWorthSaving && page == .dashboard {
                     NoTargetBanner { page = .devices }
                 }
@@ -114,7 +116,9 @@ struct BlueprintView: View {
                     Button("Summary…") { prepareExport(csv: false) }
                     Divider()
                     Button("Report as PDF…") { exportPDF(false) }
-                    Button("Report of All Blueprints as PDF…") { exportPDF(true) }
+                    Button(model.showsSeveralConnections ? "Reports of All Connections as PDF…" : "Report of All Blueprints as PDF…") {
+                        exportPDF(true)
+                    }
                 } label: {
                     Label("Export", systemImage: "square.and.arrow.up")
                 }
@@ -132,7 +136,7 @@ struct BlueprintView: View {
                     .help("Stop reading from Jamf (\(model.progress[tracked.id]?.text ?? "starting"))")
                 } else {
                     Button {
-                        Task { await model.refresh(tracked.id) }
+                        Task { await model.refreshAnnouncing(tracked.id) }
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
@@ -152,8 +156,17 @@ struct BlueprintView: View {
             exportRequest = nil
         }
         .fileExporter(isPresented: Binding(get: { export != nil }, set: { if !$0 { export = nil } }),
-                      document: export, contentType: exportType, defaultFilename: exportName) { _ in
+                      document: export, contentType: exportType, defaultFilename: exportName) { result in
             export = nil
+            // a save that failed says so; Cancel in the Save panel isn’t a failure
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                exportProblem = error.localizedDescription
+            }
+        }
+        .alert("The Export Couldn’t Be Saved", isPresented: Binding(get: { exportProblem != nil }, set: { if !$0 { exportProblem = nil } })) {
+            Button("OK") { exportProblem = nil }
+        } message: {
+            Text(exportProblem ?? "")
         }
     }
 
@@ -457,7 +470,7 @@ struct ReadinessSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Readiness").font(.headline)
+            Text("Readiness").font(.headline).accessibilityAddTraits(.isHeader)
             if ReadinessCheck.allCases.allSatisfy({ ReadinessCheck.count($0, in: devices) == 0 }) {
                 // all clear only for what the inventory says: an unknown enrollment or supervision isn’t "fine"
                 let unknown = devices.filter { $0.isComputer ? $0.supervised == nil : $0.userEnrollment == nil }.count
@@ -498,15 +511,28 @@ struct ReadinessSection: View {
 struct MajorsSection: View {
     let result: RefreshResult
 
+    /// A row as VoiceOver reads it, with its column names.
+    static func spoken(_ row: MajorRow) -> String {
+        var parts = ["\(row.osName) \(row.major.map(String.init) ?? "unknown")", Plural.count(row.devices, "device"),
+                     "target \(row.targets.isEmpty ? "none" : row.targets.joined(separator: ", "))",
+                     "\(row.onTarget) of \(row.updatable) on target",
+                     "deadline \(row.deadlines.isEmpty ? "none" : row.deadlines.joined(separator: "; "))"]
+        if row.otherDeadlineDevices > 0 { parts.append("\(Plural.count(row.otherDeadlineDevices, "device")) \(row.otherDeadlineDevices == 1 ? "reports" : "report") another deadline") }
+        if row.pastDeadline > 0 { parts.append("\(Plural.count(row.pastDeadline, "device")) past the deadline") }
+        return parts.joined(separator: ", ")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("By Major Release").font(.headline)
+            Text("By Major Release").font(.headline).accessibilityAddTraits(.isHeader)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 6) {
                 GridRow {
                     Text("Release"); Text("Devices"); Text("Target"); Text("On target"); Text("Deadline")
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                // each row says its column names itself
+                .accessibilityHidden(true)
                 ForEach(result.majors) { row in
                     GridRow {
                         Text("\(row.osName) \(row.major.map(String.init) ?? "unknown")")
@@ -530,6 +556,8 @@ struct MajorsSection: View {
                             }
                         }
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Self.spoken(row))
                 }
             }
             if !result.majors.isEmpty {
@@ -562,9 +590,21 @@ struct HistoryChart: View {
         return labels.map { ($0.date, $0.numbers.map(String.init).joined(separator: ", ")) }
     }
 
+    /// The chart in one sentence for VoiceOver: the span it covers and the
+    /// devices in each group at the first and the latest refresh.
+    private var spokenSummary: String {
+        guard let first = snapshots.first, let last = snapshots.last else { return "" }
+        func groups(_ entry: HistoryEntry) -> String {
+            ProgressGroup.allCases.map { "\($0.rawValue) \($0.count(in: entry.counts))" }.joined(separator: ", ")
+        }
+        let span = "\(snapshots.count) refreshes from \(first.date.formatted(date: .abbreviated, time: .omitted)) to \(last.date.formatted(date: .abbreviated, time: .omitted))"
+        let changes = marks.isEmpty ? "" : ", \(Plural.count(marks.count, "marked change"))"
+        return "\(span)\(changes). First: \(groups(first)). Latest: \(groups(last))."
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("History").font(.headline)
+            Text("History").font(.headline).accessibilityAddTraits(.isHeader)
             if snapshots.count < 2 {
                 Text("The chart fills in as the Blueprint is refreshed over time.")
                     .foregroundStyle(.secondary)
@@ -601,6 +641,8 @@ struct HistoryChart: View {
                                            range: ProgressGroup.allCases.map(\.color))
                 .chartYAxisLabel("Devices")
                 .frame(height: 180)
+                .accessibilityLabel("History chart")
+                .accessibilityValue(spokenSummary)
                 if !marks.isEmpty {
                     Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
                         ForEach(Array(marks.enumerated()), id: \.element.id) { index, mark in
@@ -636,7 +678,7 @@ struct BlueprintHealthSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Blueprint Health").font(.headline)
+            Text("Blueprint Health").font(.headline).accessibilityAddTraits(.isHeader)
             if let health = result.health {
                 if health.declarations.isEmpty && health.inapplicable == 0 {
                     Text("No device reports one of the Blueprint’s declarations yet.").foregroundStyle(.secondary)
@@ -648,6 +690,7 @@ struct BlueprintHealthSection: View {
                         }
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                         ForEach(health.declarations) { declaration in
                             GridRow {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -666,7 +709,12 @@ struct BlueprintHealthSection: View {
                                     .font(.callout)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
-                            .accessibilityElement(children: .combine)
+                            // with the column names, never bare numbers
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("\(name(declaration.name)): applied \(declaration.applied), pending \(declaration.pending), "
+                                                + "awaiting sync \(declaration.awaitingSync), failed \(declaration.failed), invalid \(declaration.invalid)"
+                                                + (declaration.notForDevice > 0 ? ", not for \(Plural.count(declaration.notForDevice, "device")) by its condition" : "")
+                                                + (declaration.commonReason.map { "; most common reason: \($0), \(Plural.count(declaration.commonReasonCount, "device"))" } ?? ""))
                         }
                     }
                 }
@@ -715,7 +763,7 @@ struct DeadlineZonesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Deadline per Time Zone").font(.headline)
+            Text("Deadline per Time Zone").font(.headline).accessibilityAddTraits(.isHeader)
             if result.zones.isEmpty {
                 Text("No device has a deadline.").foregroundStyle(.secondary)
             } else {
@@ -751,7 +799,7 @@ struct ReplacementSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Hardware to Replace").font(.headline)
+            Text("Hardware to Replace").font(.headline).accessibilityAddTraits(.isHeader)
             Text("These models can’t run the newest release.").foregroundStyle(.secondary)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 6) {
                 GridRow {
@@ -759,6 +807,7 @@ struct ReplacementSection: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
                 ForEach(result.replacements) { item in
                     GridRow {
                         Text(item.model.isEmpty ? item.modelIdentifier : "\(item.model) (\(item.modelIdentifier))")
@@ -766,6 +815,9 @@ struct ReplacementSection: View {
                         Text(item.lastSupportedVersion ?? "Unknown")
                         Text(item.note).font(.callout)
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(item.model.isEmpty ? item.modelIdentifier : "\(item.model) (\(item.modelIdentifier))"): "
+                                        + "\(Plural.count(item.deviceCount, "device")), last version it can run \(item.lastSupportedVersion ?? "unknown"), \(item.note)")
                 }
             }
         }
@@ -781,11 +833,13 @@ struct CoverageSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Coverage").font(.headline)
+                Text("Coverage").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(result.coverage == nil ? "Compare with a Group…" : "Change Group…") { sheet = .compare(result.tracked.id) }
                 if result.coverage != nil {
-                    Button("Stop Comparing") { model.setCompareGroup(nil, for: result.tracked.id) }
+                    Button("Stop Comparing") {
+                        model.setCompareGroup(nil, for: result.tracked.id, undoManager: NSApp.mainWindow?.undoManager, actionName: "Stop Comparing")
+                    }
                 }
             }
             if let coverage = result.coverage {

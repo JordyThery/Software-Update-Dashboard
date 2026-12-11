@@ -68,10 +68,12 @@ struct AutomationSettingsSections: View {
                 Text("The connection in use").tag(false)
                 Text("Every connection").tag(true)
             }
-            Text("Reads every tracked Blueprint of the connection in use (with All Connections, of every connection in the window), "
-                 + "or of every connection, also those the window doesn’t show. A connection’s Blueprints are read one after another, "
-                 + "up to three connections at a time, and each refresh is kept in its history. The menu bar item shows the same Blueprints. "
-                 + "A refresh that fails keeps the previous one and is tried again at the next interval.")
+            // one short line for the choice made, then what holds for both
+            Text(automation.model.connections.readsEveryConnection
+                 ? "Refreshes the tracked Blueprints of every saved connection, also those the window doesn’t show. The menu bar item shows the same."
+                 : "Refreshes the tracked Blueprints shown in the window. The menu bar item shows the same.")
+                .font(.callout).foregroundStyle(.secondary)
+            Text("Each refresh is kept in its history. A refresh that fails keeps the previous one and is tried again at the next interval.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         Section {
@@ -193,7 +195,8 @@ struct MenuBarContent: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hovered = $0 ? tracked.id : (hovered == tracked.id ? nil : hovered) }
-                .accessibilityLabel("\(tracked.blueprintName), \(percent.map { "\($0.formatted()) percent on target" } ?? "not read yet")"
+                // the share as the screen writes it (rounded down to 0.1), never the raw number
+                .accessibilityLabel("\(tracked.blueprintName), \(percent.map { "\(CategoryCounts.shareText($0)) on target" } ?? "not read yet")"
                                     + (model.refreshing.contains(tracked.id) ? ", refreshing" : ""))
     }
 

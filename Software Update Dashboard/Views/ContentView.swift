@@ -22,7 +22,7 @@ struct ContentView: View {
     /// With All Connections, Export Report of All Blueprints asks: one PDF per connection, or one combined.
     @State private var choosesReports = false
     /// Writing the reports per connection failed.
-    @State private var reportProblem: String?
+    @State private var reportProblem: (title: String, text: String)?
 
     init(connections: ConnectionsModel, model: DashboardModel, automation: AutoRefresh) {
         self.connections = connections
@@ -121,10 +121,10 @@ struct ContentView: View {
         } message: {
             Text("Send each organization only its own report. The combined PDF covers every organization and says so on its first page.")
         }
-        .alert("The Reports Couldn’t Be Saved", isPresented: Binding(get: { reportProblem != nil }, set: { if !$0 { reportProblem = nil } })) {
+        .alert(reportProblem?.title ?? "", isPresented: Binding(get: { reportProblem != nil }, set: { if !$0 { reportProblem = nil } })) {
             Button("OK") { reportProblem = nil }
         } message: {
-            Text(reportProblem ?? "")
+            Text(reportProblem?.text ?? "")
         }
         .alert("Demo Mode Opens Nothing", isPresented: Binding(get: { model.demoPages != nil }, set: { if !$0 { model.demoPages = nil } })) {
             Button("OK") { model.demoPages = nil }
@@ -139,8 +139,12 @@ struct ContentView: View {
             model: model, page: selectedID != nil ? $page : nil, sheet: $sheet,
             export: selectedID != nil ? { exportRequest = $0 } : nil, exportPDF: exportPDF, stopTracking: $stopTracking))
         .fileExporter(isPresented: Binding(get: { pdfReport != nil }, set: { if !$0 { pdfReport = nil } }),
-                      document: pdfReport, contentType: .pdf, defaultFilename: pdfName) { _ in
+                      document: pdfReport, contentType: .pdf, defaultFilename: pdfName) { result in
             pdfReport = nil
+            // a save that failed says so; Cancel in the Save panel isn’t a failure
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                reportProblem = ("The Report Couldn’t Be Saved", error.localizedDescription)
+            }
         }
     }
 
@@ -187,17 +191,23 @@ struct ContentView: View {
         panel.canCreateDirectories = true
         panel.prompt = "Export"
         panel.message = "Choose a folder for one report per connection."
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
+        // attached to the window, as a sheet, so only this window waits
+        let chosen: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let folder = panel.url else { return }
+            writeReports(to: folder)
+        }
+        if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: chosen) } else { chosen(panel.runModal()) }
+    }
+
+    private func writeReports(to folder: URL) {
         isMakingPDF = true
         Task {
             let access = folder.startAccessingSecurityScopedResource()
             defer { if access { folder.stopAccessingSecurityScopedResource() } }
-            do {
-                let files = try await model.writeConnectionReports(to: folder)
-                NSWorkspace.shared.activateFileViewerSelecting(files)
-            } catch {
-                reportProblem = error.localizedDescription
-            }
+            let reports = await model.writeConnectionReports(to: folder)
+            // what was written is shown, also when another connection’s report failed
+            if !reports.written.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(reports.written) }
+            if let title = reports.problemTitle { reportProblem = (title, reports.problemText) }
             isMakingPDF = false
         }
     }
@@ -283,7 +293,7 @@ struct SidebarView: View {
                         .badge(model.latestCounts(tracked.id).map { Text($0.counts.percentText) })
                         .tag(DashboardModel.Selection.blueprint(tracked.id))
                         .contextMenu {
-                            Button("Refresh") { Task { await model.refresh(tracked.id) } }
+                            Button("Refresh") { Task { await model.refreshAnnouncing(tracked.id) } }
                             Button("Compare with a Group…") { sheet = .compare(tracked.id) }
                             Button("Set Update Start…") { sheet = .updateStarted(tracked.id) }
                             Button("Notifications…") { sheet = .notifications(tracked.id) }

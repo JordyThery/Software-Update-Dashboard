@@ -100,6 +100,16 @@ final class CachesModel {
 
     /// One sweep of the connection in use; `stop` ends it, and so does
     /// canceling the caller (Stop in the automatic refresh).
+    /// A sweep people started themselves, then what came of it for VoiceOver.
+    func sweepAnnouncing() async {
+        await sweep()
+        switch error {
+        case nil: DashboardModel.announce("Content caches read")
+        case DashboardModel.stopped?: DashboardModel.announce("Reading the content caches stopped")
+        default: DashboardModel.announce("The content caches couldn’t be read")
+        }
+    }
+
     func sweep() async {
         guard !isSweeping, targetID != nil else { return }
         // busy from here, before the read starts: a second call in the same turn does nothing

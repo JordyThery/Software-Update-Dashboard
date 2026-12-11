@@ -74,7 +74,7 @@ struct BlueprintCommands: Commands {
                     .keyboardShortcut(".")
             } else {
                 Button("Refresh") {
-                    if let id = selectedID, let model = focus?.model { Task { await model.refresh(id) } }
+                    if let id = selectedID, let model = focus?.model { Task { await model.refreshAnnouncing(id) } }
                     else if showsCaches { focus?.model.startCacheSweeps() }
                 }
                 .keyboardShortcut("r")
@@ -88,11 +88,19 @@ struct BlueprintCommands: Commands {
             Divider()
             Button("Compare with a Group…") { if let id = selectedID { focus?.sheet.wrappedValue = .compare(id) } }
                 .disabled(selectedID == nil)
-            Button("Stop Comparing") { if let id = selectedID { focus?.model.setCompareGroup(nil, for: id) } }
+            Button("Stop Comparing") {
+                if let id = selectedID {
+                    focus?.model.setCompareGroup(nil, for: id, undoManager: NSApp.mainWindow?.undoManager, actionName: "Stop Comparing")
+                }
+            }
                 .disabled(selectedID.flatMap { focus?.model.tracked($0)?.compareGroup } == nil)
             Button("Set Update Start…") { if let id = selectedID { focus?.sheet.wrappedValue = .updateStarted(id) } }
                 .disabled(selectedID == nil)
-            Button("Remove Update Start") { if let id = selectedID { focus?.model.setUpdateStarted(nil, for: id) } }
+            Button("Remove Update Start") {
+                if let id = selectedID {
+                    focus?.model.setUpdateStarted(nil, for: id, undoManager: NSApp.mainWindow?.undoManager, actionName: "Remove Update Start")
+                }
+            }
                 .disabled(selectedID.flatMap { focus?.model.tracked($0)?.updateStarted } == nil)
             Button("Notifications…") { if let id = selectedID { focus?.sheet.wrappedValue = .notifications(id) } }
                 .disabled(selectedID == nil)
@@ -113,7 +121,9 @@ struct BlueprintCommands: Commands {
                 .disabled(focus?.export == nil || result == nil)
             Button("Export Report as PDF…") { focus?.exportPDF?(false) }
                 .disabled(focus?.exportPDF == nil || result == nil)
-            Button("Export Report of All Blueprints as PDF…") { focus?.exportPDF?(true) }
+            // with All Connections it asks first, under the dialog’s own name
+            Button(focus?.model.showsSeveralConnections == true ? "Export Reports of All Connections as PDF…"
+                   : "Export Report of All Blueprints as PDF…") { focus?.exportPDF?(true) }
                 .disabled(focus?.model.trackedBlueprints.isEmpty ?? true)
             Button("Open Blueprint in Jamf Pro") {
                 if let id = selectedID, let model = focus?.model, let page = model.page(of: id) { model.open([page]) }

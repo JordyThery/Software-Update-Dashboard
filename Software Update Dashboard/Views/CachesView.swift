@@ -93,7 +93,7 @@ struct CachesView: View {
                     } description: {
                         Text("No Mac’s inventory in Jamf says content caching is activated. Read \(Plural.count(latest.computersRead, "Mac")) \(latest.date.formatted(.relative(presentation: .named))).")
                     } actions: {
-                        Button("Refresh") { Task { await caches.sweep() } }.disabled(caches.isSweeping)
+                        Button("Refresh") { Task { await caches.sweepAnnouncing() } }.disabled(caches.isSweeping)
                     }
                 } else {
                     content(latest)
@@ -107,7 +107,7 @@ struct CachesView: View {
                 } description: {
                     Text("The content caches haven’t been read yet.")
                 } actions: {
-                    Button("Read Content Caches") { Task { await caches.sweep() } }
+                    Button("Read Content Caches") { Task { await caches.sweepAnnouncing() } }
                 }
             } else if let error = caches.error {
                 ContentUnavailableView {
@@ -115,7 +115,7 @@ struct CachesView: View {
                 } description: {
                     Text(error)
                 } actions: {
-                    Button("Try Again") { Task { await caches.sweep() } }
+                    Button("Try Again") { Task { await caches.sweepAnnouncing() } }
                 }
             } else {
                 ContentUnavailableView {
@@ -123,7 +123,7 @@ struct CachesView: View {
                 } description: {
                     Text("Find the Macs with an activated content cache, what they serve and save, and the Blueprints that set them up. Reads every Mac’s inventory from Jamf; nothing changes in Jamf.")
                 } actions: {
-                    Button("Read Content Caches") { Task { await caches.sweep() } }
+                    Button("Read Content Caches") { Task { await caches.sweepAnnouncing() } }
                 }
             }
         }
@@ -142,7 +142,7 @@ struct CachesView: View {
                 .background(.bar)
                 .accessibilityElement(children: .combine)
             } else if let latest = caches.latest, let error = caches.error {
-                RefreshStoppedBanner(error: error, shown: latest.date) { Task { await caches.sweep() } }
+                RefreshStoppedBanner(error: error, shown: latest.date) { Task { await caches.sweepAnnouncing() } }
             } else if let problem = caches.saveProblem {
                 WarningBanner(text: "The last sweep couldn’t be saved on this Mac, so the trend keeps it only until the app quits.",
                               detail: problem) {
@@ -171,7 +171,7 @@ struct CachesView: View {
                     .help("Stop reading from Jamf (\(caches.progress?.text ?? "starting"))")
                 } else {
                     Button {
-                        Task { await caches.sweep() }
+                        Task { await caches.sweepAnnouncing() }
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
@@ -198,14 +198,14 @@ struct CachesView: View {
             ForEach(latest.problems, id: \.self) { WarningLabel($0).font(.callout) }
             if !latest.blueprints.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Caching Blueprints").font(.headline)
+                    Text("Caching Blueprints").font(.headline).accessibilityAddTraits(.isHeader)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                         ForEach(latest.blueprints) { CachingBlueprintCard(blueprint: $0) }
                     }
                 }
             }
             HStack(alignment: .firstTextBaseline) {
-                Text("Caches").font(.headline)
+                Text("Caches").font(.headline).accessibilityAddTraits(.isHeader)
                 if let site = caches.siteFilter {
                     // from a Blueprint’s “by site” line: say so, and how to see them all
                     Text("in \(site.name)").foregroundStyle(.secondary)
@@ -215,6 +215,11 @@ struct CachesView: View {
                 Text("\(rows.count) of \(Plural.count(latest.caches.count, "cache"))").foregroundStyle(.secondary).monospacedDigit()
             }
             CachesTable(rows: rows, selection: $selection, sortOrder: $sortOrder)
+                .overlay {
+                    if rows.isEmpty && !latest.caches.isEmpty {
+                        NoMatchingCaches(filter: caches.filter) { caches.filter = .all; caches.siteFilter = nil }
+                    }
+                }
         }
         .padding(20)
     }
@@ -262,14 +267,17 @@ struct CachingBlueprintCard: View {
                     Text("Configured").foregroundStyle(.secondary)
                     Text(Plural.count(blueprint.configured.count, "Mac")).monospacedDigit()
                 }
+                .accessibilityElement(children: .combine)
                 GridRow {
                     Text("Activated").foregroundStyle(.secondary)
                     Text("\(blueprint.activated)").monospacedDigit()
                 }
+                .accessibilityElement(children: .combine)
                 GridRow {
                     Text("Declaration applied").foregroundStyle(.secondary)
                     Text("\(blueprint.applied)").monospacedDigit()
                 }
+                .accessibilityElement(children: .combine)
             }
             .font(.callout)
             if let settings = blueprint.settings {
@@ -315,6 +323,21 @@ struct CachingBlueprintCard: View {
 }
 
 /// One row per cache, sortable on every column.
+/// A filter that leaves the caches table empty: says so, with Show All.
+struct NoMatchingCaches: View {
+    let filter: CacheFilter
+    let showAll: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(filter == .attention ? "No Caches Need Attention" : filter == .unplanned ? "Every Cache Has a Caching Blueprint" : "No Caches Here",
+                  systemImage: filter == .attention ? "checkmark.circle" : "line.3.horizontal.decrease.circle")
+        } actions: {
+            Button("Show All Caches", action: showAll)
+        }
+    }
+}
+
 struct CachesTable: View {
     let rows: [CacheRow]
     @Binding var selection: CacheRow.ID?
@@ -533,6 +556,15 @@ struct CacheDetailView: View {
         }
     }
 
+    /// The trend chart in one sentence for VoiceOver: the reads it covers
+    /// and the bytes served and saved over them.
+    private func spokenTrend(_ deltas: [ContentCacheRules.Delta]) -> String {
+        guard let first = deltas.first?.to, let last = deltas.last?.to else { return "" }
+        let served = deltas.reduce(Int64(0)) { $0 + $1.served }
+        let saved = deltas.reduce(Int64(0)) { $0 + $1.saved }
+        return "\(Plural.count(deltas.count, "read")) from \(first.formatted(date: .abbreviated, time: .omitted)) to \(last.formatted(date: .abbreviated, time: .omitted)): served \(bytesText(served)), saved \(bytesText(saved))."
+    }
+
     private var trend: some View {
         let deltas = caches.deltas(of: row.id)
         let resets = deltas.filter(\.isReset)
@@ -563,6 +595,8 @@ struct CacheDetailView: View {
                 .chartForegroundStyleScale(["Saved": Color.green, "Fetched from Apple": Color.secondary.opacity(0.5)])
                 .chartYAxisLabel("GB")
                 .frame(height: 160)
+                .accessibilityLabel("Trend chart")
+                .accessibilityValue(spokenTrend(deltas))
                 Text("Bytes served per sweep, and how many of them were saved.").font(.callout).foregroundStyle(.secondary)
                 ForEach(resets, id: \.to) { reset in
                     Text("Dashed line: the counters restarted before the read of \(reset.to.formatted(date: .abbreviated, time: .omitted)); the trend counts on from there.")
@@ -585,7 +619,7 @@ struct DetailSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             content
         }
     }
@@ -623,7 +657,7 @@ struct SiteCachesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Content Caches by Site").font(.headline)
+            Text("Content Caches by Site").font(.headline).accessibilityAddTraits(.isHeader)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 6) {
                 ForEach(sites) { site in
                     GridRow {

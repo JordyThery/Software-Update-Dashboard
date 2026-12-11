@@ -8,9 +8,12 @@ struct FindDeviceSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var selected: DeviceSearch.Match.ID?
-    @FocusState private var fieldFocused: Bool
+    /// The field, or the list of matches (Down Arrow moves there).
+    private enum Focus { case field, list }
+    @FocusState private var focus: Focus?
     /// “Search All Connections”: the other connections’ Blueprints, from their newest saved refresh.
     @State private var others: [DeviceSearch.Source]?
+    @State private var isSearchingOthers = false
 
     private var matches: [DeviceSearch.Match] { DeviceSearch.matches(text, in: model.searchSources() + (others ?? [])) }
 
@@ -19,12 +22,15 @@ struct FindDeviceSheet: View {
             Text("Find a Device").font(.headline)
             TextField("Serial number or name", text: $text)
                 .textFieldStyle(.roundedBorder)
-                .focused($fieldFocused)
+                .focused($focus, equals: .field)
                 .onSubmit { if let match = chosen { open(match) } }
                 // Return and Show Device open the same, highlighted match
                 .onChange(of: text) { selected = matches.first?.id }
                 .onKeyPress(.downArrow) {
-                    fieldFocused = false
+                    // into the matches, on the highlighted one
+                    guard !matches.isEmpty else { return .ignored }
+                    if selected == nil { selected = matches.first?.id }
+                    focus = .list
                     return .handled
                 }
             if text.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -33,13 +39,18 @@ struct FindDeviceSheet: View {
                 Spacer(minLength: 0)
             } else if matches.isEmpty {
                 ContentUnavailableView.search(text: text)
-                if others == nil && model.canSearchOtherConnections {
+                if isSearchingOthers {
+                    HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }
+                } else if others == nil && model.canSearchOtherConnections {
                     HStack {
                         Spacer()
-                        Button("Search All Connections") { Task { others = await model.otherConnectionsSources() } }
+                        Button("Search All Connections") { searchOthers() }
                             .help("Also search the other connections’ tracked Blueprints, from their last saved refresh")
                         Spacer()
                     }
+                } else if let others {
+                    Text("Also searched the last saved refresh of \(Plural.count(Set(others.map(\.tracked.connectionID)).count, "other connection")).")
+                        .font(.callout).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                 }
             } else {
                 List(matches, selection: $selected) { match in
@@ -55,6 +66,7 @@ struct FindDeviceSheet: View {
                     .tag(match.id)
                     .accessibilityElement(children: .combine)
                 }
+                .focused($focus, equals: .list)
                 .contextMenu(forSelectionType: DeviceSearch.Match.ID.self) { _ in } primaryAction: { ids in
                     if let match = matches.first(where: { ids.contains($0.id) }) { open(match) }
                 }
@@ -66,7 +78,7 @@ struct FindDeviceSheet: View {
         }
         .padding(20)
         .frame(width: 480, height: 420)
-        .onAppear { fieldFocused = true }
+        .onAppear { focus = .field }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
@@ -79,6 +91,17 @@ struct FindDeviceSheet: View {
     }
 
     /// The selected match, else the first.
+    /// Search All Connections: says when it’s done, also to VoiceOver.
+    private func searchOthers() {
+        isSearchingOthers = true
+        Task {
+            others = await model.otherConnectionsSources()
+            isSearchingOthers = false
+            AccessibilityNotification.Announcement(matches.isEmpty ? "No matches in the other connections"
+                                                   : "\(Plural.count(matches.count, "match", "matches"))").post()
+        }
+    }
+
     private var chosen: DeviceSearch.Match? { matches.first { $0.id == selected } ?? matches.first }
 
     private func open(_ match: DeviceSearch.Match) {

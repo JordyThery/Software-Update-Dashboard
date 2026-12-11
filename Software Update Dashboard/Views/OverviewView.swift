@@ -140,6 +140,8 @@ struct ConnectionSection: View {
         }
     }
 
+    private var name: String { model.connectionName(connectionID) }
+
     /// While its Blueprints are read: how far, and Stop for this connection
     /// only; otherwise Refresh for this connection.
     @ViewBuilder private var readControls: some View {
@@ -151,14 +153,22 @@ struct ConnectionSection: View {
                     .foregroundStyle(.secondary)
                 Button("Stop") { model.stopRefresh(connection: connectionID) }
                     .help("Stop reading this connection; the others carry on and what was read stays")
+                    // VoiceOver and Voice Control: which connection, as every section has one
+                    .accessibilityLabel("Stop Reading \(name)")
+                    .accessibilityInputLabels(["Stop", "Stop Reading \(name)"])
             }
             .accessibilityElement(children: .contain)
+            .accessibilityLabel("Reading \(name)")
         } else if !model.trackedBlueprints(of: connectionID).isEmpty {
             HStack(spacing: 8) {
                 Button("Refresh") { model.startRefresh(connection: connectionID) }
                     .help("Read this connection’s tracked Blueprints from Jamf again")
-                Button("Export Report…", action: exportReport)
+                    .accessibilityLabel("Refresh \(name)")
+                    .accessibilityInputLabels(["Refresh", "Refresh \(name)"])
+                Button("Export Report as PDF…", action: exportReport)
                     .help("Save this connection’s report as PDF, to send to that organization")
+                    .accessibilityLabel("Export Report of \(name) as PDF")
+                    .accessibilityInputLabels(["Export Report", "Export Report of \(name)"])
             }
         }
     }

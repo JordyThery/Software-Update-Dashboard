@@ -28,6 +28,9 @@ struct AddBlueprintSheet: View {
     @State private var groupProblem: String?
     /// The selected Blueprint couldn’t be read.
     @State private var blueprintProblem: String?
+    /// Try Again: bumped to read again what failed.
+    @State private var reload = 0
+    @State private var reloadBlueprint = 0
 
     private var blueprint: JamfPlatform.BlueprintOverview? { blueprints.first { $0.id == blueprintID } }
 
@@ -68,6 +71,13 @@ struct AddBlueprintSheet: View {
                     .tag(item.id)
                 }
                 .frame(height: 220)
+                .overlay {
+                    // read, and nothing to list: say so
+                    if shown.isEmpty && !isLoading && problem == nil {
+                        if !search.isEmpty { ContentUnavailableView.search(text: search) }
+                        else { ContentUnavailableView("No Blueprints", systemImage: "square.stack.3d.up.slash") }
+                    }
+                }
                 if let blocks {
                     if blocks.isEmpty {
                         WarningLabel("This Blueprint has no software update.")
@@ -89,8 +99,18 @@ struct AddBlueprintSheet: View {
                 if let blueprintID, isTracked(blueprintID) {
                     WarningLabel("This Blueprint is already tracked.").font(.callout)
                 }
-                ForEach([problem, groupProblem, blueprintProblem].compactMap { $0 }, id: \.self) { line in
-                    WarningLabel(line).font(.callout)
+                // each with Try Again: the list and groups, or the Blueprint picked
+                if let line = problem ?? groupProblem {
+                    HStack(alignment: .firstTextBaseline) {
+                        WarningLabel(line).font(.callout)
+                        Button("Try Again") { reload += 1 }
+                    }
+                }
+                if let blueprintProblem {
+                    HStack(alignment: .firstTextBaseline) {
+                        WarningLabel(blueprintProblem).font(.callout)
+                        Button("Try Again") { reloadBlueprint += 1 }
+                    }
                 }
             }
             .padding(.horizontal, 20)
@@ -107,8 +127,8 @@ struct AddBlueprintSheet: View {
             connectionID = model.connectionID.flatMap { inView.contains($0) ? $0 : nil } ?? inView.first
         }
         // another connection: its own Blueprints and groups
-        .task(id: connectionID) { await load() }
-        .task(id: [connectionID?.uuidString, blueprintID]) { await loadBlueprint() }
+        .task(id: "\(connectionID?.uuidString ?? "") \(reload)") { await load() }
+        .task(id: [connectionID?.uuidString, blueprintID, String(reloadBlueprint)]) { await loadBlueprint() }
     }
 
     private func isTracked(_ blueprintID: String) -> Bool {
@@ -200,6 +220,7 @@ struct CompareGroupSheet: View {
     @State private var groupID: JamfPro.DeviceGroup.ID?
     @State private var isLoading = true
     @State private var problem: String?
+    @State private var reload = 0
 
     var body: some View {
         SheetFrame(title: "Compare with a Group", systemImage: "square.on.square.dashed", isBusy: isLoading) {
@@ -214,7 +235,12 @@ struct CompareGroupSheet: View {
                     Section("Computer Groups") { rows(choice.computerGroups) }
                 }
                 .frame(height: 300)
-                if let problem { WarningLabel(problem).font(.callout) }
+                if let problem {
+                    HStack(alignment: .firstTextBaseline) {
+                        WarningLabel(problem).font(.callout)
+                        Button("Try Again") { reload += 1 }
+                    }
+                }
             }
             .padding(.horizontal, 20)
         } footer: {
@@ -228,7 +254,7 @@ struct CompareGroupSheet: View {
             .disabled(choice.group(groupID) == nil)
         }
         .frame(width: 520)
-        .task { await load() }
+        .task(id: reload) { await load() }
     }
 
     private func rows(_ groups: [JamfPro.DeviceGroup]) -> some View {
@@ -244,6 +270,8 @@ struct CompareGroupSheet: View {
     }
 
     private func load() async {
+        isLoading = true
+        problem = nil
         defer { isLoading = false }
         do {
             guard let connectionID = model.tracked(trackedID)?.connectionID,
@@ -277,7 +305,8 @@ struct UpdateStartedSheet: View {
         } footer: {
             if model.tracked(trackedID)?.updateStarted != nil {
                 Button("Remove Date") {
-                    model.setUpdateStarted(nil, for: trackedID)
+                    // the window’s, not the sheet’s: Undo still works after the sheet closes
+                    model.setUpdateStarted(nil, for: trackedID, undoManager: NSApp.mainWindow?.undoManager, actionName: "Remove Update Start")
                     dismiss()
                 }
             }

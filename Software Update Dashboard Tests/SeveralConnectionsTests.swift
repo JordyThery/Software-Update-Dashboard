@@ -756,10 +756,10 @@ struct ReportsAndSearchTests {
         let folder = TestFiles.folder("reports")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let day = Date()
-        let first = try await setup.model.writeConnectionReports(to: folder, created: day)
+        let first = await setup.model.writeConnectionReports(to: folder, created: day).written
         #expect(first.map(\.lastPathComponent) == [setup.model.reportName(connection: setup.a.id, day: day),
                                                     setup.model.reportName(connection: setup.b.id, day: day)])
-        let again = try await setup.model.writeConnectionReports(to: folder, created: day)
+        let again = await setup.model.writeConnectionReports(to: folder, created: day).written
         #expect(again.allSatisfy { $0.lastPathComponent.hasSuffix(" 2.pdf") })
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 4)
         #expect(DashboardModel.fileName("A/B: C Report", day: day, demo: false).hasPrefix("A-B- C Report "))

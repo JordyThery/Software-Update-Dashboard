@@ -60,7 +60,7 @@ struct AllConnectionsCachesView: View {
             }
             .frame(maxHeight: 360)
             HStack(alignment: .firstTextBaseline) {
-                Text("Caches").font(.headline)
+                Text("Caches").font(.headline).accessibilityAddTraits(.isHeader)
                 if let siteFilter {
                     // from a Blueprint’s “by site” line: say so, and how to see them all
                     Text("in \(siteFilter.site.name) (\(siteFilter.connection))").foregroundStyle(.secondary)
@@ -102,6 +102,14 @@ struct AllConnectionsCachesView: View {
                     .width(min: 70, ideal: 90)
                 TableColumn("Saved", value: \.savedSort) { Text(bytesText($0.row.savings.saved)).monospacedDigit() }
                     .width(min: 70, ideal: 90)
+            }
+            .overlay {
+                if rows.isEmpty && model.cacheCount > 0 {
+                    NoMatchingCaches(filter: filter) {
+                        model.caches.filter = .all
+                        for id in model.connectionIDsInView { model.cachesModel(for: id).siteFilter = nil }
+                    }
+                }
             }
         }
         .padding(20)
@@ -156,6 +164,8 @@ struct ConnectionCachesSection: View {
     let model: DashboardModel
     let connectionID: UUID
 
+    private var name: String { model.connectionName(connectionID) }
+
     var body: some View {
         let caches = model.cachesModel(for: connectionID)
         VStack(alignment: .leading, spacing: 8) {
@@ -171,12 +181,25 @@ struct ConnectionCachesSection: View {
                     ProgressView().controlSize(.small)
                     Text(caches.progress?.text ?? "Reading from Jamf…").font(.callout).foregroundStyle(.secondary)
                     Button("Stop") { caches.stop() }
+                        .accessibilityLabel("Stop Reading the Content Caches of \(name)")
+                        .accessibilityInputLabels(["Stop", "Stop \(name)"])
                 } else {
-                    Button(caches.latest == nil ? "Read Content Caches" : "Refresh") { Task { await caches.sweep() } }
+                    let title = caches.latest == nil ? "Read Content Caches" : "Refresh"
+                    Button(title) { Task { await caches.sweepAnnouncing() } }
+                        .accessibilityLabel("\(title == "Refresh" ? "Refresh the Content Caches of" : "Read the Content Caches of") \(name)")
+                        .accessibilityInputLabels([title, "\(title) \(name)"])
                 }
             }
             if let error = caches.error, error != DashboardModel.stopped {
                 WarningLabel("Couldn’t be read: \(error)").font(.callout).fixedSize(horizontal: false, vertical: true)
+            } else if caches.error == DashboardModel.stopped, let latest = caches.latest {
+                // as on one connection’s page: a stop is the user’s own choice, not an error
+                Text("You stopped the refresh. Showing the sweep of \(latest.date.formatted(date: .abbreviated, time: .shortened)).")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            if let problem = caches.saveProblem {
+                WarningLabel("The last sweep couldn’t be saved on this Mac, so the trend keeps it only until the app quits: \(problem)")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if let latest = caches.latest {
                 if latest.caches.isEmpty && latest.blueprints.isEmpty {

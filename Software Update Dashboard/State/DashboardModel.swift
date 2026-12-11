@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import Foundation
 import JTKit
@@ -308,6 +309,30 @@ final class DashboardModel {
     /// Sets or removes the group to check coverage against, then reads again.
     func setCompareGroup(_ group: GroupReference?, for id: UUID) {
         change(id) { $0.compareGroup = group }
+    }
+
+    /// Stop Comparing and Remove Update Start (and their redo): the change,
+    /// with Edit › Undo putting the value it replaced back.
+    func setCompareGroup(_ group: GroupReference?, for id: UUID, undoManager: UndoManager?, actionName: String) {
+        guard canChangeTracked, let old = tracked(id).map(\.compareGroup) else { return }
+        setCompareGroup(group, for: id)
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.setCompareGroup(old, for: id, undoManager: undoManager, actionName: actionName)
+            }
+        }
+        undoManager?.setActionName(actionName)
+    }
+
+    func setUpdateStarted(_ date: Date?, for id: UUID, undoManager: UndoManager?, actionName: String) {
+        guard canChangeTracked, let old = tracked(id).map(\.updateStarted) else { return }
+        setUpdateStarted(date, for: id)
+        undoManager?.registerUndo(withTarget: self) { model in
+            MainActor.assumeIsolated {
+                model.setUpdateStarted(old, for: id, undoManager: undoManager, actionName: actionName)
+            }
+        }
+        undoManager?.setActionName(actionName)
     }
 
     private func change(_ id: UUID, _ edit: (inout TrackedBlueprint) -> Void) {
@@ -684,7 +709,16 @@ final class DashboardModel {
     /// Reads one connection’s Blueprints again (its section’s Refresh or Try Again).
     func startRefresh(connection id: UUID) {
         guard connectionRuns[id] == nil, connections.connectionHeld(id: id) != nil else { return }
-        Task { _ = await readConnection(id, onlyUnread: false) }
+        Task {
+            _ = await readConnection(id, onlyUnread: false)
+            let name = connectionName(id)
+            if let failure = connectionErrors[id] {
+                Self.announce(failure == Self.stopped ? "Refresh of \(name) stopped" : "\(name) couldn’t be read")
+            } else {
+                let failed = trackedBlueprints(of: id).filter { errors[$0.id] != nil && errors[$0.id] != Self.stopped }.count
+                Self.announce(failed == 0 ? "\(name) refreshed" : "\(name) refreshed; \(Plural.count(failed, "Blueprint")) couldn’t be read")
+            }
+        }
     }
 
     /// Stops the reading of one connection; the others carry on, and what was read stays.
@@ -755,6 +789,7 @@ final class DashboardModel {
             if self?.refreshAllRun?.token == token {
                 self?.refreshAllRun = nil
                 self?.updateReadingAll()
+                self?.announceRefreshAll(stopped: Task.isCancelled)
             }
         }
         refreshAllRun = (token, task)
@@ -767,6 +802,34 @@ final class DashboardModel {
         firstReads?.task.cancel()
         refreshAllRun?.task.cancel()
         for run in connectionRuns.values { run.cancel() }
+    }
+
+    /// Tells VoiceOver how a read people started themselves ended (never
+    /// for the automatic refresh, which runs unattended).
+    nonisolated static func announce(_ text: String) {
+        Task { @MainActor in AccessibilityNotification.Announcement(text).post() }
+    }
+
+    private func announceRefreshAll(stopped: Bool) {
+        if stopped { return Self.announce("Refresh stopped") }
+        let failed = connectionIDsInView.flatMap { trackedBlueprints(of: $0) }
+            .filter { errors[$0.id] != nil && errors[$0.id] != Self.stopped }.count
+        let unread = connectionIDsInView.filter { connectionErrors[$0] != nil }.count
+        var parts = ["Refresh finished"]
+        if unread > 0 { parts.append("\(Plural.count(unread, "connection")) couldn’t be read") }
+        if failed > 0 { parts.append("\(Plural.count(failed, "Blueprint")) couldn’t be read") }
+        Self.announce(parts.joined(separator: "; "))
+    }
+
+    /// Refresh or Try Again on a Blueprint: the read, then what came of it for VoiceOver.
+    func refreshAnnouncing(_ id: UUID) async {
+        await refresh(id)
+        guard let name = tracked(id)?.blueprintName else { return }
+        switch errors[id] {
+        case nil: Self.announce("\(name) refreshed")
+        case Self.stopped?: Self.announce("Refresh of \(name) stopped")
+        default: Self.announce("\(name) couldn’t be refreshed")
+        }
     }
 
     private func updateReadingAll() {
@@ -1064,8 +1127,10 @@ final class DashboardModel {
     /// Writes each connection in view’s own report into a folder, as
     /// “<connection> Report <day>.pdf” (“… 2.pdf” next to a file of that
     /// name: nothing is overwritten); the files written.
-    func writeConnectionReports(to folder: URL, created: Date = Date()) async throws -> [URL] {
-        var written: [URL] = []
+    /// A connection whose report couldn’t be written fails on its own: the
+    /// others are still written, and both are told.
+    func writeConnectionReports(to folder: URL, created: Date = Date()) async -> ConnectionReports {
+        var reports = ConnectionReports()
         for id in connectionIDsInView where !trackedBlueprints(of: id).isEmpty {
             let data = await reportPDF(connection: id, created: created)
             let name = reportName(connection: id, day: created)
@@ -1075,10 +1140,30 @@ final class DashboardModel {
                 file = folder.appending(path: name.replacingOccurrences(of: ".pdf", with: " \(number).pdf"))
                 number += 1
             }
-            try data.write(to: file, options: .withoutOverwriting)
-            written.append(file)
+            do {
+                try data.write(to: file, options: .withoutOverwriting)
+                reports.written.append(file)
+            } catch {
+                reports.failed.append((connectionName(id), error.localizedDescription))
+            }
         }
-        return written
+        return reports
+    }
+
+    /// What One PDF per Connection wrote, and which connections’ reports it couldn’t.
+    struct ConnectionReports {
+        var written: [URL] = []
+        var failed: [(connection: String, reason: String)] = []
+
+        /// “2 of 3 Reports Saved”, or nil when every one was.
+        var problemTitle: String? {
+            failed.isEmpty ? nil : written.isEmpty ? "The Reports Couldn’t Be Saved"
+                : "\(written.count) of \(written.count + failed.count) Reports Saved"
+        }
+
+        var problemText: String {
+            failed.map { "The report of \($0.connection) couldn’t be saved: \($0.reason)" }.joined(separator: "\n")
+        }
     }
 
     /// The combined report’s file name.

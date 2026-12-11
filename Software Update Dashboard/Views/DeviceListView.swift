@@ -62,6 +62,13 @@ struct DeviceListView: View {
             TableColumn("Diagnosis", value: \.diagnosis)
                 .width(min: 200, ideal: 320)
         }
+        .overlay {
+            // a search or filter that leaves nothing: say so
+            if devices.isEmpty && !result.devices.isEmpty {
+                if !search.isEmpty { ContentUnavailableView.search(text: search) }
+                else { ContentUnavailableView("No Devices in This Category", systemImage: "line.3.horizontal.decrease.circle") }
+            }
+        }
         .contextMenu(forSelectionType: DeviceStatus.ID.self) { ids in
             Button("Open in Jamf Pro") { model.open(pages(ids)) }
                 .disabled(pages(ids).isEmpty)
