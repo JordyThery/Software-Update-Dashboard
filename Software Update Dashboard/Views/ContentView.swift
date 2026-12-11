@@ -112,7 +112,11 @@ struct ContentView: View {
         .confirmationDialog("Export Reports of All Connections", isPresented: $choosesReports, titleVisibility: .visible) {
             Button("One PDF per Connection…") { exportPerConnection() }
                 .keyboardShortcut(.defaultAction)
-            Button("One Combined PDF…") { makeReport(name: model.combinedReportName()) { await model.combinedReportPDF() } }
+            Button("One Combined PDF…") {
+                // only while several connections are still in view: never a “combined” report of one
+                guard model.showsSeveralConnections else { return }
+                makeReport(name: model.combinedReportName()) { await model.combinedReportPDF() }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Send each organization only its own report. The combined PDF covers every organization and says so on its first page.")

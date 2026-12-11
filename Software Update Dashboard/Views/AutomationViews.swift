@@ -63,7 +63,7 @@ struct AutomationSettingsSections: View {
                     Text(hours == 0 ? "Off" : hours == 1 ? "Every hour" : "Every \(hours) hours").tag(hours)
                 }
             }
-            Picker("Refresh", selection: Binding(get: { automation.model.connections.readsEveryConnection },
+            Picker("Connections", selection: Binding(get: { automation.model.connections.readsEveryConnection },
                                                  set: { automation.model.connections.readsEveryConnection = $0 })) {
                 Text("The connection in use").tag(false)
                 Text("Every connection").tag(true)

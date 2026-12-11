@@ -337,6 +337,43 @@ struct OneConnectionUnchangedTests {
     }
 }
 
+@Suite("Several connections: changing the view during the first reads", .serialized)
+@MainActor
+struct FirstReadsChangeTests {
+    @Test("Choosing All Connections while the connection in use is first read: it carries on, nothing is Stopped, the other is read")
+    func allDuringFirstReads() async throws {
+        let setup = try await SeveralConnectionsSetup("first-then-all", tracked: [(0, SeveralConnectionsSetup.iPads),
+                                                                               (0, SeveralConnectionsSetup.macs),
+                                                                               (1, SeveralConnectionsSetup.iPads)])
+        let model = setup.model
+        setup.organizations.setDelay(0.3, for: TwoOrganizations.hostA)
+        model.readFirstTime()
+        await eventually("A is being read") { model.isReading(connection: setup.a.id) }
+        setup.connections.allChoice.isChosen = true
+        await eventually("both in view") { model.connectionIDsInView.count == 2 }
+        model.readFirstTime()
+        let all = TrackedBlueprintList.load(from: setup.defaults).map(\.id)
+        await eventually("every Blueprint is read") { all.allSatisfy { model.results[$0] != nil } && !model.isReadingAll }
+        #expect(all.allSatisfy { model.errors[$0] == nil }, "no Blueprint was stopped")
+    }
+
+    @Test("Refresh All that finds the first reads going reads every Blueprint of the connection again")
+    func refreshAllAfterFirstReads() async throws {
+        let setup = try await SeveralConnectionsSetup("first-then-refresh", tracked: [(0, SeveralConnectionsSetup.iPads),
+                                                                                   (0, SeveralConnectionsSetup.macs)])
+        let model = setup.model
+        setup.organizations.setDelay(0.2, for: TwoOrganizations.hostA)
+        model.readFirstTime()
+        await eventually("A is being read") { model.isReading(connection: setup.a.id) }
+        await model.refreshAll()
+        let ids = model.trackedBlueprints.map(\.id)
+        #expect(ids.allSatisfy { model.results[$0] != nil && model.errors[$0] == nil })
+        // each Blueprint was read twice: once by the first reads, once by Refresh All
+        await eventually("reads ended") { !model.isReadingAll }
+        #expect(ids.allSatisfy { model.snapshots($0).count >= 2 })
+    }
+}
+
 @Suite("Several connections, step 2: All Connections", .serialized)
 @MainActor
 struct AllConnectionsTests {
@@ -739,8 +776,16 @@ struct ReportsAndSearchTests {
         #expect(!single.contains("Organization A"))
         setup.connections.allChoice.isChosen = true
         await eventually("both in view") { setup.model.showsSeveralConnections }
-        let (several, _) = try text(await setup.model.reportPDF([ownA.id]))
+        let (several, severalTitle) = try text(await setup.model.reportPDF([ownA.id]))
         #expect(several.contains("Organization A"))
+        // the Blueprint’s connection in the title and the file name, so two organizations’ “iPad Update” stay apart
+        #expect(severalTitle == "Software Update Dashboard Report — Organization A")
+        #expect(setup.model.reportName(ownA.id).hasPrefix("Organization A – \(SeveralConnectionsSetup.iPads) Report "))
+        // a demo connection’s name says Demo once
+        let day = Date()
+        #expect(DashboardModel.fileName("Contoso (Demo) Report", day: day, demo: true) == "Contoso (Demo) Report \(day.formatted(.iso8601.year().month().day())).pdf")
+        #expect(ReportPDF.title(demo: true, connection: "Contoso (Demo)") == "Software Update Dashboard Report — Contoso (Demo)")
+        #expect(ReportPDF.title(demo: true) == "Software Update Dashboard Report — Demo")
     }
 
     @Test("Find a Device across connections names each match’s connection; the same serial in two organizations is listed for each")
@@ -1039,6 +1084,21 @@ struct UnreadableConnectionTests {
         let notes = setup.connections.activityLog.entries.filter { $0.category == "Sign-in" && $0.isWarning }.map(\.note)
         #expect(notes.contains { $0?.hasPrefix("Sign-in failed: HTTP 401 Unauthorized") == true && $0?.contains("unauthorized_client") == true })
         #expect(!notes.contains { $0?.contains("wrong-secret") == true || $0?.contains("secret-b") == true })
+    }
+
+    @Test("The section’s line says what couldn’t be read: the Blueprints, or only the content caches")
+    func failureLines() async throws {
+        let (setup, c) = try await withC("unreadable-lines")
+        let model = setup.model
+        await model.cachesModel(for: c.id).sweep()
+        #expect(model.connectionFailureLine(c.id)?.hasPrefix("The content caches couldn’t be read: ") == true)
+        setup.organizations.setRefusing(true, for: TwoOrganizations.hostB)
+        await model.refreshAll()
+        #expect(model.connectionFailureLine(setup.b.id)?.hasPrefix("Couldn’t be read: ") == true)
+        // one of its Blueprints read again from its own page: the connection can be read
+        setup.organizations.setRefusing(false, for: TwoOrganizations.hostB)
+        await model.refresh(try setup.tracked(setup.b, SeveralConnectionsSetup.macs).id)
+        #expect(model.connectionErrors[setup.b.id] == nil)
     }
 
     @Test("A stopped sweep isn’t a failure")

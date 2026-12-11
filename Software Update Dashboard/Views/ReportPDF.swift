@@ -57,7 +57,9 @@ enum ReportPDF {
     /// “Software Update Dashboard Report” (“ — Demo” in Demo Mode); with a
     /// connection’s name, or “All Connections”, after it.
     static func title(demo: Bool, connection: String? = nil) -> String {
-        "Software Update Dashboard Report" + (connection.map { " — \($0)" } ?? "") + (demo ? " — Demo" : "")
+        // a demo connection’s name already says Demo
+        "Software Update Dashboard Report" + (connection.map { " — \($0)" } ?? "")
+            + (demo && connection?.contains("(Demo)") != true ? " — Demo" : "")
     }
 
     /// One organization in a combined report: its name, its summary line and its Blueprints.

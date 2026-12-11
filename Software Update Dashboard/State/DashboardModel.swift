@@ -66,7 +66,7 @@ final class DashboardModel {
     @ObservationIgnored private var readAgain: Set<UUID> = []
     /// The first reads of the connection in use (`readFirstTime`): not tied
     /// to a view, so leaving the Overview never stops them.
-    @ObservationIgnored private var firstReads: (key: String, token: UUID, task: Task<Void, Never>)?
+    @ObservationIgnored private var firstReads: (key: String, token: UUID, ids: [UUID], task: Task<Void, Never>)?
     /// Refresh All started from the window or a menu (`startRefreshAll`), so Stop can end it.
     @ObservationIgnored private var refreshAllRun: (token: UUID, task: Task<Void, Never>)?
     /// The first reads or Refresh All are running: the Overview offers Stop Refresh.
@@ -78,6 +78,8 @@ final class DashboardModel {
     private(set) var connectionErrors: [UUID: String] = [:]
     /// The run of each connection being read, so its section’s Stop can end it.
     @ObservationIgnored private var connectionRuns: [UUID: Task<[UUID], Never>] = [:]
+    /// The connections whose run reads only their unread Blueprints (the first reads).
+    @ObservationIgnored private var unreadOnlyRuns: Set<UUID> = []
 
     struct ConnectionProgress: Equatable {
         var done: Int
@@ -134,6 +136,8 @@ final class DashboardModel {
          releases: (@Sendable () async throws -> AppleReleases.Catalog)? = nil, cacheArchive: CacheArchive? = nil) {
         self.connections = connections
         caches = CachesModel(connections: connections, archive: cacheArchive)
+        // `caches` starts as the connection in use’s
+        cachesKey = connections.inUseKey
         notifier = Notifier(defaults: connections.defaults, activityLog: connections.activityLog)
         historyOverride = history
         releasesOverride = releases
@@ -488,7 +492,8 @@ final class DashboardModel {
     /// until its own is made (just after it comes into view), an empty one
     /// of its own, which `syncConnectionCaches` then keeps.
     func cachesModel(for connectionID: UUID) -> CachesModel {
-        if connectionID == connections.connectionInUse?.id { return caches }
+        // the connection in use’s, once `caches` follows it (just after a switch it still holds the one before)
+        if connectionID == connections.connectionInUse?.id && cachesKey == connections.inUseKey { return caches }
         if let made = connectionCaches[connectionID] { return made }
         if let waiting = waitingCaches[connectionID] { return waiting }
         // made outside observation: a view may ask while it draws
@@ -525,7 +530,9 @@ final class DashboardModel {
     /// at a time; what went wrong, one line per connection (named when there
     /// are several).
     @discardableResult
-    func sweepCaches(of ids: [UUID]) async -> [String] {
+    func sweepCaches(of given: [UUID]) async -> [String] {
+        // a connection removed meanwhile isn’t swept, and says nothing
+        let ids = given.filter { connections.connectionHeld(id: $0) != nil }
         var pending = ids[...]
         await withTaskGroup(of: Void.self) { group in
             var going = 0
@@ -593,16 +600,33 @@ final class DashboardModel {
     }
 
     /// One connection’s Blueprints, one after another, as its own run (its
-    /// section’s Stop ends it). A run already going for it is waited for instead.
+    /// section’s Stop ends it). A run already going for it is waited for
+    /// instead; stopping the one that waits never stops that run, which
+    /// belongs to whoever started it. A full read that found the first reads
+    /// going reads the connection again once they end, as Refresh All does.
     private func readConnection(_ id: UUID, onlyUnread: Bool) async -> [UUID] {
         if let going = connectionRuns[id] {
-            return await withTaskCancellationHandler { await going.value } onCancel: { going.cancel() }
+            let wasUnreadOnly = unreadOnlyRuns.contains(id)
+            let read = await going.value
+            // read it ourselves when that run was stopped (e.g. by a change of view that this read
+            // came after), or read only the unread Blueprints where this read wants them all
+            let again = going.isCancelled || (!onlyUnread && wasUnreadOnly)
+            guard again, !Task.isCancelled, connections.connectionHeld(id: id) != nil else { return read }
+            if connectionRuns[id] == going {
+                connectionRuns[id] = nil
+                unreadOnlyRuns.remove(id)
+            }
+            return read + (await readConnection(id, onlyUnread: onlyUnread))
         }
         let task = Task { await self.readBlueprints(of: id, onlyUnread: onlyUnread) }
         connectionRuns[id] = task
+        if onlyUnread { unreadOnlyRuns.insert(id) } else { unreadOnlyRuns.remove(id) }
         updateReadingAll()
         let read = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
-        if connectionRuns[id] == task { connectionRuns[id] = nil }
+        if connectionRuns[id] == task {
+            connectionRuns[id] = nil
+            unreadOnlyRuns.remove(id)
+        }
         updateReadingAll()
         return read
     }
@@ -619,7 +643,10 @@ final class DashboardModel {
             if !onlyUnread || (results[trackedID] == nil && errors[trackedID] != Self.stopped) {
                 await refresh(trackedID)
                 attempted.append(trackedID)
-                if let error = errors[trackedID], error != Self.stopped { failures.append(error) }
+                // Apple’s release data, not the connection, when it can’t be read
+                if let error = errors[trackedID], error != Self.stopped, error != AppleDataUnavailable().localizedDescription {
+                    failures.append(error)
+                }
             }
             if connections.key(forID: id) == key { connectionProgress[id] = ConnectionProgress(done: index + 1, total: list.count) }
         }
@@ -638,6 +665,12 @@ final class DashboardModel {
         if let error = connectionErrors[id] { return error }
         guard let error = cachesModel(for: id).error, error != Self.stopped else { return nil }
         return error
+    }
+
+    /// The connection section’s line for it: what couldn’t be read, and why.
+    func connectionFailureLine(_ id: UUID) -> String? {
+        if let error = connectionErrors[id] { return "Couldn’t be read: \(error)" }
+        return connectionFailure(id).map { "The content caches couldn’t be read: \($0)" }
     }
 
     /// Try Again in a connection’s section: its Blueprints, and its content
@@ -690,7 +723,10 @@ final class DashboardModel {
         firstReadsWanted = true
         let key = connections.viewKey
         if let firstReads, firstReads.key == key { return }
-        firstReads?.task.cancel()
+        let ids = connectionIDsInView
+        // the earlier first reads end only when a connection they read left the view;
+        // otherwise they carry on, and these wait for their connections’ runs
+        if let old = firstReads, !Set(old.ids).isSubset(of: ids) { old.task.cancel() }
         let token = UUID()
         let task = Task { [weak self] in
             if let self, self.connections.viewKey == key { await self.readConnections(self.connectionIDsInView, onlyUnread: true) }
@@ -699,7 +735,7 @@ final class DashboardModel {
                 self?.updateReadingAll()
             }
         }
-        firstReads = (key, token, task)
+        firstReads = (key, token, ids, task)
         updateReadingAll()
     }
 
@@ -868,6 +904,8 @@ final class DashboardModel {
             }
             notifier.post(notices, demo: isDemo)
             results[id] = result
+            // one Blueprint read: its connection can be read again
+            connectionErrors[tracked.connectionID] = nil
         } catch is CancellationError {
             if isCurrent(id, key: key) { errors[id] = Self.stopped }
         } catch {
@@ -981,7 +1019,9 @@ final class DashboardModel {
         if showsSeveralConnections {
             for index in parts.indices { parts[index].connectionName = connectionName(parts[index].tracked.connectionID) }
         }
-        return await ReportPDF.make(parts, demo: isDemo, created: created)
+        // the Blueprint on screen, with All Connections: its connection in the title too
+        let connection = ids != nil && showsSeveralConnections ? chosen.first.map { connectionName($0.connectionID) } : nil
+        return await ReportPDF.make(parts, demo: isDemo, created: created, connection: connection)
     }
 
     private func reportParts(_ list: [TrackedBlueprint]) -> [ReportPDF.Part] {
@@ -1009,7 +1049,10 @@ final class DashboardModel {
 
     /// The report’s file name: the Blueprint’s or “All Blueprints”, the day, and Demo in Demo Mode.
     func reportName(_ id: UUID?, day: Date = Date()) -> String {
-        let name = id.flatMap { tracked($0)?.blueprintName } ?? "All Blueprints"
+        let tracked = id.flatMap { tracked($0) }
+        var name = tracked?.blueprintName ?? "All Blueprints"
+        // with All Connections, Blueprints of the same name in two organizations get apart
+        if let tracked, showsSeveralConnections { name = "\(connectionName(tracked.connectionID)) – \(name)" }
         return Self.fileName("\(name) Report", day: day, demo: isDemo)
     }
 
@@ -1046,7 +1089,9 @@ final class DashboardModel {
     /// “<name> <day>.pdf”, without the characters a file name can’t hold.
     nonisolated static func fileName(_ name: String, day: Date, demo: Bool) -> String {
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
-        return "\(safe) \(day.formatted(.iso8601.year().month().day()))\(demo ? " (Demo)" : "").pdf"
+        // a demo connection’s name already says Demo
+        let marked = demo && !name.contains("(Demo)")
+        return "\(safe) \(day.formatted(.iso8601.year().month().day()))\(marked ? " (Demo)" : "").pdf"
     }
 
     // MARK: Find a device
@@ -1054,7 +1099,8 @@ final class DashboardModel {
     /// What Find a Device searches: each tracked Blueprint’s refresh of this
     /// session, else the newest in its history. Nothing is read from Jamf.
     func searchSources() -> [DeviceSearch.Source] {
-        let several = showsSeveralConnections
+        // named with two or more connections, so a match in view reads like those Search All Connections adds
+        let several = showsSeveralConnections || savedConnectionCount >= 2
         return trackedBlueprints.map { tracked in
             let name = several ? connectionName(tracked.connectionID) : nil
             if let result = results[tracked.id] {
@@ -1066,7 +1112,8 @@ final class DashboardModel {
     }
 
     /// The tracked Blueprints of the saved connections the window doesn’t
-    /// show (not in Demo Mode, which has one).
+    /// show. Not in Demo Mode: its other organization’s Blueprints have no
+    /// saved refresh until it is read, so All Connections (Demo) searches both.
     private var trackedElsewhere: [TrackedBlueprint] {
         guard !isDemo else { return [] }
         let inView = Set(connectionIDsInView)
@@ -1283,9 +1330,12 @@ final class DashboardModel {
         }
         connectionProgress = connectionProgress.filter { kept.contains($0.key) }
         connectionErrors = connectionErrors.filter { kept.contains($0.key) }
-        // also a run started for the new key before the old results were gone: the switch starts its own
-        firstReads?.task.cancel()
+        // the first reads end when a connection they read left or changed, also a run started for
+        // the new key before the old results were gone (the switch starts its own); when every one
+        // of their connections stays, they carry on, so a connection that stays isn’t stopped
+        if let first = firstReads, !Set(first.ids).isSubset(of: kept) { first.task.cancel() }
         firstReads = nil
+        unreadOnlyRuns = unreadOnlyRuns.filter { kept.contains($0) }
         updateReadingAll()
         readAgain = readAgain.filter(staying.contains)
         inspectErrors = inspectErrors.filter { staying.contains($0.key) }

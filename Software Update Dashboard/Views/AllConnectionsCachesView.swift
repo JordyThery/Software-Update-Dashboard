@@ -14,7 +14,8 @@ struct AllConnectionsCachesView: View {
     private var filter: CacheFilter { model.caches.filter }
 
     private var rows: [ConnectionCacheRow] {
-        model.connectionIDsInView.flatMap { id in
+        let narrowed = siteFilterID
+        return model.connectionIDsInView.flatMap { id in
             let caches = model.cachesModel(for: id)
             let name = model.connectionName(id)
             return (caches.latest?.caches ?? []).filter { row in
@@ -25,12 +26,19 @@ struct AllConnectionsCachesView: View {
                 }
             }
             .filter { row in caches.siteFilter.map { $0.site == row.site } ?? true }
+            // a site chosen on a Blueprint is that connection’s: the other connections’ caches step aside
+            .filter { _ in narrowed.map { $0 == id } ?? true }
             .map { ConnectionCacheRow(connectionID: id, connectionName: name, row: $0) }
         }
         .sorted(using: sortOrder)
     }
 
     private var selected: ConnectionCacheRow? { selection.flatMap { id in rows.first { $0.id == id } } }
+
+    /// The connection whose site the table is narrowed to.
+    private var siteFilterID: UUID? {
+        model.connectionIDsInView.first { model.cachesModel(for: $0).siteFilter != nil }
+    }
 
     /// A site chosen from a Blueprint’s “by site” line, and its connection’s name.
     private var siteFilter: (site: SiteFilter, connection: String)? {
@@ -168,7 +176,7 @@ struct ConnectionCachesSection: View {
                 }
             }
             if let error = caches.error, error != DashboardModel.stopped {
-                WarningLabel("Couldn’t be read: \(error)").font(.callout).lineLimit(3)
+                WarningLabel("Couldn’t be read: \(error)").font(.callout).fixedSize(horizontal: false, vertical: true)
             }
             if let latest = caches.latest {
                 if latest.caches.isEmpty && latest.blueprints.isEmpty {

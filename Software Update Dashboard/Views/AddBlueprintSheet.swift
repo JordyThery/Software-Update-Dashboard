@@ -137,19 +137,26 @@ struct AddBlueprintSheet: View {
         do {
             guard let made = try connectionClient() else { return }
             client = made
-            blueprints = try await JamfPlatform.Blueprints(client: client).list()
+            let list = try await JamfPlatform.Blueprints(client: client).list()
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            // another connection was picked meanwhile: its own load fills the list
+            guard !Task.isCancelled else { return }
+            blueprints = list
         } catch {
             if !Task.isCancelled { problem = error.localizedDescription }
             return
         }
         do {
-            platformGroups = try await client.platformGroups()
-            groups = try await client.jamfProGroups()
+            let platform = try await client.platformGroups()
+            guard !Task.isCancelled else { return }
+            platformGroups = platform
+            let jamfPro = try await client.jamfProGroups()
+            guard !Task.isCancelled else { return }
+            groups = jamfPro
         } catch {
             if !Task.isCancelled { groupProblem = "The groups couldn’t be read, so the scope can’t be shown: \(error.localizedDescription)" }
         }
-        groupsRead = true
+        if !Task.isCancelled { groupsRead = true }
     }
 
     /// The selected Blueprint’s software update and scope. Picking another

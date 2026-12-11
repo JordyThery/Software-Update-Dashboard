@@ -235,7 +235,7 @@ The CHANGELOG is the record of each release from 0.3.1 on (0.3.1 to 0.3.4, 0.4.0
 
 ## Several connections at once (decided by Jordy on 2026-12-10)
 
-Not started; the code waits for Jordy’s go. A view of the tracked Blueprints of every saved connection in one window. Read only, as now: every connection’s client stays GET and HEAD only, with the same four read permissions. The stored data keeps its names. In the app’s words it is “connections” (or “organizations”), never another word for the people behind them.
+Built on branch `several-connections` (steps 1 to 7, below). A view of the tracked Blueprints of every saved connection in one window. Read only, as now: every connection’s client stays GET and HEAD only, with the same four read permissions. The stored data keeps its names. In the app’s words it is “connections” (or “organizations”), never another word for the people behind them.
 
 ### How it is tied to one connection today
 

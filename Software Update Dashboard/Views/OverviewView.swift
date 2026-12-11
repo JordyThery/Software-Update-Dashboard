@@ -126,9 +126,10 @@ struct ConnectionSection: View {
                         .foregroundStyle(.secondary)
                 }
                 // the connection itself couldn’t be read: its last results stay, with their dates
-                if let error = model.connectionFailure(connectionID) {
+                if let line = model.connectionFailureLine(connectionID) {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        WarningLabel("Couldn’t be read: \(error)").font(.callout).lineLimit(3)
+                        // every line of it: the hint where to fix it comes last
+                        WarningLabel(line).font(.callout).fixedSize(horizontal: false, vertical: true)
                         Button("Try Again") { model.retry(connection: connectionID) }
                     }
                 }
