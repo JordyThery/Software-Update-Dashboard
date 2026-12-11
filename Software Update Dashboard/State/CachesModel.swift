@@ -149,7 +149,10 @@ final class CachesModel {
             let snapshots = result.snapshots
             if isDemo {
                 // the sample history, measured from when the demo servers started, so it follows on without a reset
-                if trend.isEmpty { trend = DemoContentCaching.pastSweeps(now: connections.demoStarted) }
+                if trend.isEmpty {
+                    let organization: DemoContentCaching.Organization = id == Connection.demoJamfPlatformEurope.id ? .contosoEurope : .contoso
+                    trend = DemoContentCaching.pastSweeps(of: organization, now: connections.demoStarted)
+                }
                 trend += snapshots
                 demoKnown = result.notCaching
             } else if let archive {
@@ -180,7 +183,7 @@ final class CachesModel {
         } catch is CancellationError {
             if currentKey == key { error = DashboardModel.stopped }
         } catch {
-            if currentKey == key { self.error = error.localizedDescription }
+            if currentKey == key { self.error = ConnectionsModel.failureText(error) }
         }
     }
 

@@ -15,6 +15,9 @@ enum DemoSituation: String, CaseIterable, Identifiable {
     /// Notifications for the app are turned off in System Settings: the
     /// Notifications sheet says so (Demo Mode still sends nothing).
     case notificationsOff = "Notifications Turned Off"
+    /// Contoso Europe (Demo) can’t be reached: its section on the Overview
+    /// fails while Contoso’s is read (best seen with All Connections).
+    case oneConnectionUnreadable = "One Connection Can’t Be Read"
 
     var id: String { rawValue }
 }
@@ -392,6 +395,7 @@ final class DashboardModel {
         demoSituation = situation
         // the demo’s own release feeds fail, as Apple’s would
         connections.demo.appleReleaseServer.isUnreachable = situation == .appleDataUnreachable
+        connections.demo.jamfPlatformEuropeServer.isUnreachable = situation == .oneConnectionUnreadable
         connections.demoServerTimeZone = situation == .serverTimeZoneWrong ? Self.demoWrongServerTimeZone : nil
         notifier.demoNotificationsOff = situation == .notificationsOff
         forgetReleaseData()
@@ -480,11 +484,21 @@ final class DashboardModel {
     // MARK: Content caches per connection
 
     /// A connection’s content caches: the connection in use’s `caches`, or
-    /// its own for any other connection held.
+    /// its own for any other connection held. Never another connection’s:
+    /// until its own is made (just after it comes into view), an empty one
+    /// of its own, which `syncConnectionCaches` then keeps.
     func cachesModel(for connectionID: UUID) -> CachesModel {
         if connectionID == connections.connectionInUse?.id { return caches }
-        return connectionCaches[connectionID] ?? caches
+        if let made = connectionCaches[connectionID] { return made }
+        if let waiting = waitingCaches[connectionID] { return waiting }
+        // made outside observation: a view may ask while it draws
+        let waiting = CachesModel(connections: connections, connectionID: connectionID)
+        waitingCaches[connectionID] = waiting
+        return waiting
     }
+
+    /// Caches asked for before `syncConnectionCaches` made them; handed over to it.
+    @ObservationIgnored private var waitingCaches: [UUID: CachesModel] = [:]
 
     /// Makes the caches of every connection held other than the one in use
     /// (each reads its own folder), and forgets the others.
@@ -496,9 +510,14 @@ final class DashboardModel {
             connectionCaches[id] = nil
         }
         for id in connectionIDsHeld where wanted.contains(id) && connectionCaches[id] == nil {
-            let model = CachesModel(connections: connections, connectionID: id)
+            let model = waitingCaches.removeValue(forKey: id) ?? CachesModel(connections: connections, connectionID: id)
             connectionCaches[id] = model
             await model.load()
+        }
+        // one asked for that isn’t held stays empty and is dropped
+        for (id, model) in waitingCaches where !wanted.contains(id) {
+            model.stop()
+            waitingCaches[id] = nil
         }
     }
 
@@ -852,7 +871,7 @@ final class DashboardModel {
         } catch is CancellationError {
             if isCurrent(id, key: key) { errors[id] = Self.stopped }
         } catch {
-            if isCurrent(id, key: key) { errors[id] = error.localizedDescription }
+            if isCurrent(id, key: key) { errors[id] = ConnectionsModel.failureText(error) }
         }
     }
 
@@ -899,7 +918,10 @@ final class DashboardModel {
 
     private func demoHistory(_ result: RefreshResult) -> [HistorySnapshot] {
         var seeds: [HistorySnapshot] = []
-        for past in DemoSoftwareUpdate.pastRefreshes(now: result.date)
+        // the organization whose Blueprint this is (Contoso Europe has its own history)
+        let organizations: [DemoSoftwareUpdate.Organization] = [.contoso, .contosoEurope]
+        let pasts = organizations.flatMap { $0.pastRefreshes(now: result.date) }
+        for past in pasts
         where past.blueprintID.lowercased() == result.tracked.blueprintID.lowercased() {
             let block = JamfPlatform.SoftwareUpdateBlock(stepIndex: 0, componentIndex: 0, enforcement: past.enforcement)
             var devices = result.devices
@@ -1180,7 +1202,7 @@ final class DashboardModel {
             }
         } catch {
             guard isCurrent(id, key: key) else { return }
-            inspectErrors[id] = Task.isCancelled || error is CancellationError ? Self.stopped : error.localizedDescription
+            inspectErrors[id] = Task.isCancelled || error is CancellationError ? Self.stopped : ConnectionsModel.failureText(error)
         }
     }
 
@@ -1244,6 +1266,10 @@ final class DashboardModel {
             model.connectionChanged()
             connectionCaches[id] = nil
         }
+        for (id, model) in waitingCaches where !kept.contains(id) {
+            model.connectionChanged()
+            waitingCaches[id] = nil
+        }
         // the Blueprints whose results stay: still in view, on a connection that didn’t change
         let staying = Set(heldBlueprints.filter { kept.contains($0.connectionID) }.map(\.id))
         let keys = Set(keysHeld().values)
@@ -1273,6 +1299,7 @@ final class DashboardModel {
         demoTracked = nil
         demoSituation = .sampleData
         connections.demo.appleReleaseServer.isUnreachable = false
+        connections.demo.jamfPlatformEuropeServer.isUnreachable = false
         connections.demoServerTimeZone = nil
         notifier.demoNotificationsOff = false
         // a Blueprint that stays in view stays open (or one the menu bar asked

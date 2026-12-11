@@ -29,6 +29,11 @@ nonisolated final class TwoOrganizations: Sendable {
     /// The host refuses every request with 403 while on.
     func setRefusing(_ on: Bool, for host: String) { router.set { if on { $0.refusing.insert(host) } else { $0.refusing.remove(host) } } }
 
+    /// The host refuses the sign-in with 401 while on, as Jamf answers a wrong client secret.
+    func setSignInRefused(_ on: Bool, for host: String) {
+        router.set { if on { $0.signInRefused.insert(host) } else { $0.signInRefused.remove(host) } }
+    }
+
     /// The requests that reached a host.
     func requests(to host: String) -> [RecordedRequest] { mock.requests.filter { $0.url.host() == host } }
 
@@ -63,6 +68,7 @@ nonisolated final class TwoOrganizations: Sendable {
         struct Switches {
             var delays: [String: TimeInterval] = [:]
             var refusing: Set<String> = []
+            var signInRefused: Set<String> = []
         }
         private let lock = NSLock()
         private var switches = Switches()
@@ -99,7 +105,9 @@ nonisolated final class TwoOrganizations: Sendable {
             lock.unlock()
             guard let server = server(for: host) else { throw URLError(.cannotFindHost) }
             var response: MockResponse
-            if current.refusing.contains(host) {
+            if current.signInRefused.contains(host) && request.url.lastPathComponent == "token" {
+                response = .json(401, #"{"error":"unauthorized_client","error_description":"Invalid client or Invalid client credentials"}"#)
+            } else if current.refusing.contains(host) {
                 response = .json(403, #"{"httpStatus":403,"errors":[{"code":"FORBIDDEN","description":"Refused by the test"}]}"#)
             } else {
                 let inside = URL(string: request.url.absoluteString.replacingOccurrences(
@@ -1003,6 +1011,34 @@ struct UnreadableConnectionTests {
         model.retry(connection: c.id)
         await eventually("C is read") { model.connectionFailure(c.id) == nil && !model.cachesModel(for: c.id).isSweeping }
         #expect(!model.acrossConnections.contains("couldn’t be read"))
+    }
+
+    @Test("A refused sign-in: the same plain text on the Overview, in Content Caches and on a Blueprint, the app’s hint once")
+    func refusedSignIn() async throws {
+        let (setup, c) = try await withC("unreadable-sign-in")
+        setup.organizations.setRefusing(false, for: TwoOrganizations.hostC)
+        setup.organizations.setSignInRefused(true, for: TwoOrganizations.hostC)
+        setup.organizations.setSignInRefused(true, for: TwoOrganizations.hostB)
+        let model = setup.model
+        await model.refreshAll()
+        await model.cachesModel(for: c.id).sweep()
+        await model.cachesModel(for: setup.b.id).sweep()
+        let expected = """
+            Sign-in failed: the client ID or secret isn’t accepted.
+            Check the client ID, client secret and region. Jamf Account integrations expire after six months.
+            Change them in Settings › Connections.
+            """
+        let ownB = try setup.tracked(setup.b, SeveralConnectionsSetup.macs)
+        #expect(model.connectionFailure(c.id) == expected)
+        #expect(model.cachesModel(for: c.id).error == expected)
+        #expect(model.connectionFailure(setup.b.id) == expected)
+        #expect(model.cachesModel(for: setup.b.id).error == expected)
+        #expect(model.errors[ownB.id] == expected)
+        #expect(!expected.contains("HTTP") && !expected.contains("unauthorized_client"))
+        // the technical detail is in the activity log, never the secret
+        let notes = setup.connections.activityLog.entries.filter { $0.category == "Sign-in" && $0.isWarning }.map(\.note)
+        #expect(notes.contains { $0?.hasPrefix("Sign-in failed: HTTP 401 Unauthorized") == true && $0?.contains("unauthorized_client") == true })
+        #expect(!notes.contains { $0?.contains("wrong-secret") == true || $0?.contains("secret-b") == true })
     }
 
     @Test("A stopped sweep isn’t a failure")

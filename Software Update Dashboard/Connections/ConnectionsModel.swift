@@ -58,7 +58,8 @@ final class ConnectionsModel {
         self.defaults = defaults
         self.activityLog = activityLog
         self.demo = demo
-        demoChoice = DemoConnectionChoice(mode: demo, connections: [.demoJamfPlatform])
+        // two demo organizations, so “All Connections (Demo)” can be chosen
+        demoChoice = DemoConnectionChoice(mode: demo, connections: [.demoJamfPlatform, .demoJamfPlatformEurope])
         readsEveryConnection = defaults.string(forKey: Self.autoRefreshConnectionsKey) == "every"
         // Under tests the saved connections are never reached: every request
         // for them, sign-in and Test Connection included, is refused and
@@ -68,7 +69,8 @@ final class ConnectionsModel {
         let remembered = defaults.string(forKey: Self.activeKey).flatMap(UUID.init(uuidString:))
         activeID = remembered.flatMap { saved.record(id: $0) != nil ? $0 : nil } ?? saved.records.first?.id
         // the sample devices mid-update and the content caches, on the demo Platform API only
-        DemoSoftwareUpdate.install(on: demo.jamfPlatformServer, now: demoStarted)
+        DemoSoftwareUpdate.Organization.contoso.install(on: demo.jamfPlatformServer, now: demoStarted)
+        DemoSoftwareUpdate.Organization.contosoEurope.install(on: demo.jamfPlatformEuropeServer, now: demoStarted)
     }
 
     /// The model for this launch: the saved connections and Keychain; as the
@@ -116,8 +118,7 @@ final class ConnectionsModel {
     // MARK: The connection in use
 
     func role() -> ConnectionRole {
-        ConnectionRole("Active connection", useTitle: "Use This Connection",
-                       selection: Binding(get: { self.activeID }, set: { self.activeID = $0 }), all: allChoice, demo: demoChoice)
+        .active(selection: Binding(get: { self.activeID }, set: { self.activeID = $0 }), all: allChoice, demo: demoChoice)
     }
 
     /// “All Connections” is in effect: chosen, with two or more connections
@@ -208,7 +209,11 @@ final class ConnectionsModel {
 
     /// The time zone a connection’s Jamf Pro writes status item times in.
     func serverTimeZone(for id: UUID) -> TimeZone {
-        if isDemoConnection(id) { return TimeZone(identifier: demoServerTimeZone ?? "UTC") ?? .gmt }
+        // the Demo Situation sets Contoso’s; Contoso Europe’s stays UTC
+        if isDemoConnection(id) {
+            let zone = id == Connection.demoJamfPlatform.id ? demoServerTimeZone : nil
+            return TimeZone(identifier: zone ?? "UTC") ?? .gmt
+        }
         return saved.record(id: id)?.timeZone ?? .gmt
     }
 
@@ -235,7 +240,8 @@ final class ConnectionsModel {
     /// that its server time zone looks wrong.
     func noteServerTimeZone(looksWrong: Bool, for id: UUID) {
         if isDemoConnection(id) {
-            demoServerTimeZoneLooksWrong = looksWrong && demoServerTimeZone != nil
+            // the Demo Situation is Contoso’s only
+            if id == Connection.demoJamfPlatform.id { demoServerTimeZoneLooksWrong = looksWrong && demoServerTimeZone != nil }
             return
         }
         guard let record = saved.record(id: id) else { return }
@@ -260,7 +266,7 @@ final class ConnectionsModel {
 
     /// A connection’s server time zone looks wrong.
     func serverTimeZoneLooksWrong(for id: UUID) -> Bool {
-        if isDemoConnection(id) { return demoServerTimeZoneLooksWrong }
+        if isDemoConnection(id) { return id == Connection.demoJamfPlatform.id && demoServerTimeZoneLooksWrong }
         return serverTimeZoneWarning(forID: id) != nil
     }
 
@@ -326,6 +332,21 @@ final class ConnectionsModel {
     nonisolated static func missingConnection(_ what: String) -> String {
         "The connection for \(what) was removed or isn’t complete. Check Settings › Connections."
     }
+
+    /// A read’s failure as the app shows it, the same on every screen: JTKit’s
+    /// text, and for a refused sign-in (JTKit’s plain sentence, “Sign-in
+    /// failed: the client ID or secret isn’t accepted.”) the app’s hint once,
+    /// saying where to change them. The technical detail is in the activity log.
+    nonisolated static func failureText(_ error: any Error) -> String {
+        guard let error = error as? JamfPlatform.APIError, case let .signIn(status, _, _) = error.kind,
+              status == 400 || status == 401 else { return error.localizedDescription }
+        // after JTKit’s hint (“Check the client ID, client secret and region. …”), as its next step
+        let text = error.message()
+        return text.contains(signInHint) ? text : text + "\n" + signInHint
+    }
+
+    /// The app’s hint under a refused sign-in.
+    nonisolated static let signInHint = "Change them in Settings › Connections."
 
     /// What is said where the connection in use is meant and there is none.
     nonisolated static let noConnectionInUse = "No connection in use."
