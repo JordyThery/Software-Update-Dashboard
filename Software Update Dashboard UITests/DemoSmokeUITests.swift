@@ -222,7 +222,44 @@ final class DemoSmokeUITests: JTKitUITestCase {
         XCTAssertTrue(any("Rotterdam Studio").exists, "A site without a cache isn't listed")
     }
 
+    /// Connection › All Connections (Demo): the Overview has a section per
+    /// demo organization, the sidebar lists each one's Blueprints under its
+    /// name, and the Mac update's name, the same in both, is there twice.
+    func test17AllConnections() {
+        chooseAllConnections()
+        XCTAssertTrue(anyContaining("2 connections").waitForExistence(timeout: 30), "The Overview has no line across the connections")
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20),
+                      "Contoso Europe's Blueprint isn't in the sidebar")
+        XCTAssertTrue(app.outlines.staticTexts[iPadBlueprint].exists, "Contoso's Blueprint isn't in the sidebar")
+        XCTAssertEqual(app.outlines.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", macBlueprint, macBlueprint)).count,
+                       2, "The Mac update isn't listed once per organization")
+        XCTAssertTrue(any("Contoso Europe (Demo)").exists, "Contoso Europe has no section")
+        XCTAssertFalse(anyContaining("couldn’t be read").exists, "A connection failed with Sample Data")
+    }
+
+    /// Demo Situation › One Connection Can't Be Read, with All Connections:
+    /// Contoso Europe's section says so with Try Again, Contoso is read;
+    /// Sample Data reads both again.
+    func test18OneConnectionUnreadable() {
+        chooseAllConnections()
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20), "All Connections didn't open")
+        chooseDemoSituation("One Connection Can’t Be Read")
+        XCTAssertTrue(anyContaining("1 connection couldn’t be read").waitForExistence(timeout: 60), "The line across doesn't count the failure")
+        XCTAssertTrue(anyContaining("Couldn’t be read:").exists, "Contoso Europe's section doesn't say why")
+        XCTAssertTrue(app.buttons["Try Again"].exists, "The section has no Try Again")
+        XCTAssertTrue(anyContaining("updatable on target").exists, "Contoso wasn't read")
+        chooseDemoSituation("Sample Data")
+        XCTAssertTrue(waitForGone(anyContaining("couldn’t be read"), timeout: 60), "The failure stayed after Sample Data")
+    }
+
     // MARK: Helpers
+
+    /// Connection › All Connections (Demo).
+    private func chooseAllConnections() {
+        XCTAssertTrue(window(titled: "Overview").waitForExistence(timeout: 20), "The overview did not open")
+        tap(app.menuBars.menuBarItems["Connection"])
+        tap(app.menuItems["All Connections (Demo)"])
+    }
 
     /// Selects a tracked Blueprint in the sidebar; its window title follows.
     private func openBlueprint(_ name: String, file: StaticString = #filePath, line: UInt = #line) {

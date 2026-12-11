@@ -8,7 +8,8 @@ import XCTest
 ///   -only-testing:"Software Update Dashboard UITests/ScreenshotUITests"
 /// and export the attachments (xcrun xcresulttool export attachments),
 /// scaled to 1800 pixels wide: testScreenshots gives docs/screenshot.png
-/// (the dashboard), testCachesScreenshot docs/screenshot-caches.png.
+/// (the dashboard), testCachesScreenshot docs/screenshot-caches.png,
+/// testAllConnectionsScreenshot docs/screenshot-all-connections.png.
 final class ScreenshotUITests: JTKitUITestCase {
     override var appName: String { "Software Update Dashboard" }
 
@@ -58,6 +59,19 @@ final class ScreenshotUITests: JTKitUITestCase {
         scrollIntoView(bySite)
         sleep(1)
         keep(main.screenshot(), named: "screenshot-by-site")
+    }
+
+    /// The Overview with All Connections (Demo): a section per demo
+    /// organization (docs/screenshot-all-connections.png).
+    func testAllConnectionsScreenshot() {
+        let main = app.windows.firstMatch
+        tap(app.menuBars.menuBarItems["Connection"])
+        tap(app.menuItems["All Connections (Demo)"])
+        XCTAssertTrue(anyContaining("2 connections").waitForExistence(timeout: 30), "All Connections didn't open")
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20), "Contoso Europe isn't listed")
+        XCTAssertTrue(anyContaining("updatable on target").waitForExistence(timeout: 30), "The overview shows no progress")
+        sleep(3)
+        keep(main.screenshot(), named: "screenshot-all-connections")
     }
 
     /// A device's name in the device table (SwiftUI exposes a text as its value).
