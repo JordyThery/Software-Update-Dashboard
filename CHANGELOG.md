@@ -1,10 +1,10 @@
 # Changelog
 
-## 0.5.0 — 2026-12-11
+## 0.5.0 — 2026-12-12
 
 - **All Connections:** with two or more connections saved, choose All Connections in the connection picker or the Connection menu to see every organization in one window. The Overview has a section per connection with its summary and Blueprints, and one line across them all; the sidebar lists each connection’s Blueprints under its name. A connection that can’t be read says why in its own section, with Try Again, while the others are read as usual. All Connections lasts until you quit the app.
-- **Content Caches** with All Connections has one line per connection, with its health counts and Refresh, that opens to its caching Blueprints, above one table of every cache with a Connection column and the same columns as with one connection. The filter now sits next to the cache count. A Blueprint’s caches by site use only its own connection’s caches.
-- **Find a Device** has its own toolbar symbol and, with more than one connection, a choice between This Connection and All Connections. It starts with what the window shows, says what it searches, and names the connection of each match.
+- **Content Caches** with All Connections shows each connection as one compact line, with its health counts, when it was read and Refresh, that opens to its caching Blueprints. Below it, one table lists every cache with its connection and the same columns as with one connection. The filter now sits next to the cache count, and a Blueprint’s caches by site use only its own connection’s caches.
+- **Find a Device** lets you choose between This Connection and All Connections when you have more than one connection. It starts with what the window shows, says what it searches, and names the connection of each match. It also has its own toolbar symbol.
 - **Overview:** each Blueprint’s card says in words what its progress bar shows, for example “5 need attention · 3 not updatable”. With All Connections the Overview keeps a readable width.
 - **Device list:** a target version limited by the device’s hardware is now written in the normal text color, with a colored warning sign beside it, so it is easier to read.
 - **Find a Device and Notifications** now look like the app’s other sheets, with a title and the buttons at the bottom.
