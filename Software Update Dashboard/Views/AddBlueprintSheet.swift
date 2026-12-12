@@ -6,6 +6,9 @@ import SwiftUI
 struct AddBlueprintSheet: View {
     let model: DashboardModel
     @Environment(\.dismiss) private var dismiss
+    /// The connection whose Blueprints are listed: the connection in use
+    /// first; with “All Connections” any connection in view.
+    @State private var connectionID: UUID?
     @State private var blueprints: [JamfPlatform.BlueprintOverview] = []
     @State private var search = ""
     @State private var blueprintID: String?
@@ -25,6 +28,9 @@ struct AddBlueprintSheet: View {
     @State private var groupProblem: String?
     /// The selected Blueprint couldn’t be read.
     @State private var blueprintProblem: String?
+    /// Try Again: bumped to read again what failed.
+    @State private var reload = 0
+    @State private var reloadBlueprint = 0
 
     private var blueprint: JamfPlatform.BlueprintOverview? { blueprints.first { $0.id == blueprintID } }
 
@@ -47,17 +53,31 @@ struct AddBlueprintSheet: View {
     var body: some View {
         SheetFrame(title: "Track a Blueprint", systemImage: "plus.square.on.square", isBusy: isLoading || isLoadingBlueprint) {
             VStack(alignment: .leading, spacing: 12) {
+                if model.showsSeveralConnections {
+                    Picker("Connection", selection: $connectionID) {
+                        ForEach(model.connectionIDsInView, id: \.self) { id in
+                            Text(model.connectionName(id)).tag(Optional(id))
+                        }
+                    }
+                }
                 TextField("Search Blueprints", text: $search)
                     .textFieldStyle(.roundedBorder)
                 List(shown, selection: $blueprintID) { item in
                     HStack {
                         Text(item.name)
                         Spacer()
-                        if model.isTracked(blueprintID: item.id) { Text("Tracked").foregroundStyle(.secondary) }
+                        if isTracked(item.id) { Text("Tracked").foregroundStyle(.secondary) }
                     }
                     .tag(item.id)
                 }
                 .frame(height: 220)
+                .overlay {
+                    // read, and nothing to list: say so
+                    if shown.isEmpty && !isLoading && problem == nil {
+                        if !search.isEmpty { ContentUnavailableView.search(text: search) }
+                        else { ContentUnavailableView("No Blueprints", systemImage: "square.stack.3d.up.slash") }
+                    }
+                }
                 if let blocks {
                     if blocks.isEmpty {
                         WarningLabel("This Blueprint has no software update.")
@@ -76,11 +96,21 @@ struct AddBlueprintSheet: View {
                         }
                     }
                 }
-                if let blueprintID, model.isTracked(blueprintID: blueprintID) {
+                if let blueprintID, isTracked(blueprintID) {
                     WarningLabel("This Blueprint is already tracked.").font(.callout)
                 }
-                ForEach([problem, groupProblem, blueprintProblem].compactMap { $0 }, id: \.self) { line in
-                    WarningLabel(line).font(.callout)
+                // each with Try Again: the list and groups, or the Blueprint picked
+                if let line = problem ?? groupProblem {
+                    HStack(alignment: .firstTextBaseline) {
+                        WarningLabel(line).font(.callout)
+                        Button("Try Again") { reload += 1 }
+                    }
+                }
+                if let blueprintProblem {
+                    HStack(alignment: .firstTextBaseline) {
+                        WarningLabel(blueprintProblem).font(.callout)
+                        Button("Try Again") { reloadBlueprint += 1 }
+                    }
                 }
             }
             .padding(.horizontal, 20)
@@ -89,34 +119,64 @@ struct AddBlueprintSheet: View {
                 .keyboardShortcut(.cancelAction)
             Button("Track") { add() }
                 .keyboardShortcut(.defaultAction)
-                .disabled(blueprint == nil || (blocks ?? []).isEmpty || model.isTracked(blueprintID: blueprintID ?? ""))
+                .disabled(blueprint == nil || (blocks ?? []).isEmpty || isTracked(blueprintID ?? ""))
         }
         .frame(width: 560)
-        .task { await load() }
-        .task(id: blueprintID) { await loadBlueprint() }
+        .onAppear {
+            let inView = model.connectionIDsInView
+            connectionID = model.connectionID.flatMap { inView.contains($0) ? $0 : nil } ?? inView.first
+        }
+        // another connection: its own Blueprints and groups
+        .task(id: "\(connectionID?.uuidString ?? "") \(reload)") { await load() }
+        .task(id: [connectionID?.uuidString, blueprintID, String(reloadBlueprint)]) { await loadBlueprint() }
+    }
+
+    private func isTracked(_ blueprintID: String) -> Bool {
+        connectionID.map { model.isTracked(blueprintID: blueprintID, connectionID: $0) } ?? false
+    }
+
+    private func connectionClient() throws -> JamfPlatform.Client? {
+        guard let connectionID else { return nil }
+        return try model.connections.client(for: connectionID)
     }
 
     /// The Blueprint list first, then the groups; a Blueprint picked before
     /// the groups are in gets its scope when they arrive.
     private func load() async {
+        guard connectionID != nil else { return }
+        isLoading = true
+        blueprints = []
+        blueprintID = nil
+        platformGroups = []
+        groups = []
+        groupsRead = false
+        problem = nil
+        groupProblem = nil
         defer { isLoading = false }
         let client: JamfPlatform.Client
         do {
-            guard let made = try model.connections.client() else { return }
+            guard let made = try connectionClient() else { return }
             client = made
-            blueprints = try await JamfPlatform.Blueprints(client: client).list()
+            let list = try await JamfPlatform.Blueprints(client: client).list()
                 .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            // another connection was picked meanwhile: its own load fills the list
+            guard !Task.isCancelled else { return }
+            blueprints = list
         } catch {
             if !Task.isCancelled { problem = error.localizedDescription }
             return
         }
         do {
-            platformGroups = try await client.platformGroups()
-            groups = try await client.jamfProGroups()
+            let platform = try await client.platformGroups()
+            guard !Task.isCancelled else { return }
+            platformGroups = platform
+            let jamfPro = try await client.jamfProGroups()
+            guard !Task.isCancelled else { return }
+            groups = jamfPro
         } catch {
             if !Task.isCancelled { groupProblem = "The groups couldn’t be read, so the scope can’t be shown: \(error.localizedDescription)" }
         }
-        groupsRead = true
+        if !Task.isCancelled { groupsRead = true }
     }
 
     /// The selected Blueprint’s software update and scope. Picking another
@@ -125,7 +185,7 @@ struct AddBlueprintSheet: View {
         blocks = nil
         scopeIDs = []
         blueprintProblem = nil
-        guard let blueprintID, let client = try? model.connections.client() else {
+        guard let blueprintID, let client = try? connectionClient() else {
             isLoadingBlueprint = false
             return
         }
@@ -144,7 +204,7 @@ struct AddBlueprintSheet: View {
     }
 
     private func add() {
-        guard let blueprint, let connectionID = model.connectionID else { return }
+        guard let blueprint, let connectionID else { return }
         model.add(TrackedBlueprint(connectionID: connectionID, blueprintID: blueprint.id, blueprintName: blueprint.name))
         dismiss()
     }
@@ -160,6 +220,7 @@ struct CompareGroupSheet: View {
     @State private var groupID: JamfPro.DeviceGroup.ID?
     @State private var isLoading = true
     @State private var problem: String?
+    @State private var reload = 0
 
     var body: some View {
         SheetFrame(title: "Compare with a Group", systemImage: "square.on.square.dashed", isBusy: isLoading) {
@@ -174,7 +235,12 @@ struct CompareGroupSheet: View {
                     Section("Computer Groups") { rows(choice.computerGroups) }
                 }
                 .frame(height: 300)
-                if let problem { WarningLabel(problem).font(.callout) }
+                if let problem {
+                    HStack(alignment: .firstTextBaseline) {
+                        WarningLabel(problem).font(.callout)
+                        Button("Try Again") { reload += 1 }
+                    }
+                }
             }
             .padding(.horizontal, 20)
         } footer: {
@@ -188,7 +254,7 @@ struct CompareGroupSheet: View {
             .disabled(choice.group(groupID) == nil)
         }
         .frame(width: 520)
-        .task { await load() }
+        .task(id: reload) { await load() }
     }
 
     private func rows(_ groups: [JamfPro.DeviceGroup]) -> some View {
@@ -204,9 +270,12 @@ struct CompareGroupSheet: View {
     }
 
     private func load() async {
+        isLoading = true
+        problem = nil
         defer { isLoading = false }
         do {
-            guard let client = try model.connections.client() else { return }
+            guard let connectionID = model.tracked(trackedID)?.connectionID,
+                  let client = try model.connections.client(for: connectionID) else { return }
             choice.groups = try await client.jamfProGroups()
             if let result = model.results[trackedID] { choice.scope = Set(result.scope.map(\.key)) }
             groupID = model.tracked(trackedID)?.compareGroup?.key
@@ -236,7 +305,8 @@ struct UpdateStartedSheet: View {
         } footer: {
             if model.tracked(trackedID)?.updateStarted != nil {
                 Button("Remove Date") {
-                    model.setUpdateStarted(nil, for: trackedID)
+                    // the window’s, not the sheet’s: Undo still works after the sheet closes
+                    model.setUpdateStarted(nil, for: trackedID, undoManager: NSApp.mainWindow?.undoManager, actionName: "Remove Update Start")
                     dismiss()
                 }
             }

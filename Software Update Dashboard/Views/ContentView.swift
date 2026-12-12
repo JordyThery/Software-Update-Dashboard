@@ -19,6 +19,10 @@ struct ContentView: View {
     @State private var isMakingPDF = false
     /// The tracked Blueprint whose Stop Tracking waits for confirmation.
     @State private var stopTracking: UUID?
+    /// With All Connections, Export Report of All Blueprints asks: one PDF per connection, or one combined.
+    @State private var choosesReports = false
+    /// Writing the reports per connection failed.
+    @State private var reportProblem: (title: String, text: String)?
 
     init(connections: ConnectionsModel, model: DashboardModel, automation: AutoRefresh) {
         self.connections = connections
@@ -35,12 +39,17 @@ struct ContentView: View {
                 if connections.connectionInUse == nil {
                     NoConnectionView(demo: connections.demo)
                 } else if model.selection == .caches {
-                    CachesView(model: model)
+                    if model.showsSeveralConnections {
+                        AllConnectionsCachesView(model: model)
+                    } else {
+                        CachesView(model: model)
+                    }
                 } else if case .blueprint(let id)? = model.selection, let tracked = model.tracked(id) {
                     BlueprintView(model: model, tracked: tracked, page: $page, exportRequest: $exportRequest, sheet: $sheet,
                                   exportPDF: exportPDF)
                 } else {
-                    OverviewView(model: model, automation: automation, sheet: $sheet)
+                    OverviewView(model: model, automation: automation, sheet: $sheet,
+                                 exportConnection: { id in makeReport(name: model.reportName(connection: id)) { await model.reportPDF(connection: id) } })
                 }
             }
             .safeAreaInset(edge: .top) {
@@ -67,7 +76,7 @@ struct ContentView: View {
                 Button {
                     sheet = .findDevice
                 } label: {
-                    Label("Find a Device", systemImage: "magnifyingglass")
+                    Label("Find a Device", systemImage: "location.magnifyingglass")
                 }
                 .help("Find a device by serial number or name in every tracked Blueprint (⇧⌘F)")
                 .disabled(model.trackedBlueprints.isEmpty)
@@ -100,6 +109,23 @@ struct ContentView: View {
         } message: {
             Text("Each device opens in its own browser tab.")
         }
+        .confirmationDialog("Export Reports of All Connections", isPresented: $choosesReports, titleVisibility: .visible) {
+            Button("One PDF per Connection…") { exportPerConnection() }
+                .keyboardShortcut(.defaultAction)
+            Button("One Combined PDF…") {
+                // only while several connections are still in view: never a “combined” report of one
+                guard model.showsSeveralConnections else { return }
+                makeReport(name: model.combinedReportName()) { await model.combinedReportPDF() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Send each organization only its own report. The combined PDF covers every organization and says so on its first page.")
+        }
+        .alert(reportProblem?.title ?? "", isPresented: Binding(get: { reportProblem != nil }, set: { if !$0 { reportProblem = nil } })) {
+            Button("OK") { reportProblem = nil }
+        } message: {
+            Text(reportProblem?.text ?? "")
+        }
         .alert("Demo Mode Opens Nothing", isPresented: Binding(get: { model.demoPages != nil }, set: { if !$0 { model.demoPages = nil } })) {
             Button("OK") { model.demoPages = nil }
         } message: {
@@ -113,8 +139,12 @@ struct ContentView: View {
             model: model, page: selectedID != nil ? $page : nil, sheet: $sheet,
             export: selectedID != nil ? { exportRequest = $0 } : nil, exportPDF: exportPDF, stopTracking: $stopTracking))
         .fileExporter(isPresented: Binding(get: { pdfReport != nil }, set: { if !$0 { pdfReport = nil } }),
-                      document: pdfReport, contentType: .pdf, defaultFilename: pdfName) { _ in
+                      document: pdfReport, contentType: .pdf, defaultFilename: pdfName) { result in
             pdfReport = nil
+            // a save that failed says so; Cancel in the Save panel isn’t a failure
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                reportProblem = ("The Report Couldn’t Be Saved", error.localizedDescription)
+            }
         }
     }
 
@@ -125,18 +155,60 @@ struct ContentView: View {
         return "With a real connection, this opens in your browser:\n" + shown.joined(separator: "\n") + more
     }
 
-    /// Makes the report (all tracked Blueprints, or the one on screen) and opens the Save panel.
+    /// Makes the report (all tracked Blueprints, or the one on screen) and
+    /// opens the Save panel. With All Connections, all tracked Blueprints
+    /// ask first: one PDF per connection, or one combined PDF.
     private func exportPDF(all: Bool) {
         guard !isMakingPDF else { return }
+        if all && model.showsSeveralConnections {
+            choosesReports = true
+            return
+        }
         let id = all ? nil : selectedID
         // named now, for the Blueprint chosen, whatever happens while it is drawn
-        let name = model.reportName(id)
+        makeReport(name: model.reportName(id)) { await model.reportPDF(id.map { [$0] }) }
+    }
+
+    /// Draws a report, then opens the Save panel with its name.
+    private func makeReport(name: String, _ make: @escaping () async -> Data) {
+        guard !isMakingPDF else { return }
         isMakingPDF = true
         Task {
-            let data = await model.reportPDF(id.map { [$0] })
+            let data = await make()
             isMakingPDF = false
             pdfName = name
             pdfReport = PDFReportDocument(data: data)
+        }
+    }
+
+    /// One PDF per connection: a folder is chosen, then each connection’s
+    /// report is written into it under its own name.
+    private func exportPerConnection() {
+        guard !isMakingPDF else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Export"
+        panel.message = "Choose a folder for one report per connection."
+        // attached to the window, as a sheet, so only this window waits
+        let chosen: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let folder = panel.url else { return }
+            writeReports(to: folder)
+        }
+        if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: chosen) } else { chosen(panel.runModal()) }
+    }
+
+    private func writeReports(to folder: URL) {
+        isMakingPDF = true
+        Task {
+            let access = folder.startAccessingSecurityScopedResource()
+            defer { if access { folder.stopAccessingSecurityScopedResource() } }
+            let reports = await model.writeConnectionReports(to: folder)
+            // what was written is shown, also when another connection’s report failed
+            if !reports.written.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(reports.written) }
+            if let title = reports.problemTitle { reportProblem = (title, reports.problemText) }
+            isMakingPDF = false
         }
     }
 
@@ -188,15 +260,40 @@ struct SidebarView: View {
                 .tag(DashboardModel.Selection.overview)
             // always there: the empty state says when the caches were last read
             Label("Content Caches", systemImage: "server.rack")
-                .badge(model.caches.latest.map { $0.caches.count } ?? 0)
+                .badge(model.cacheCount)
                 .tag(DashboardModel.Selection.caches)
-            Section("Tracked Blueprints") {
-                ForEach(model.trackedBlueprints) { tracked in
+            if model.showsSeveralConnections {
+                // All Connections: under each connection’s name, so Blueprints of the same name stay apart
+                ForEach(model.connectionIDsInView, id: \.self) { id in
+                    let tracked = model.trackedBlueprints(of: id)
+                    if !tracked.isEmpty {
+                        Section(model.connectionName(id)) { rows(tracked) }
+                    }
+                }
+            } else {
+                Section("Tracked Blueprints") { rows(model.trackedBlueprints) }
+            }
+        }
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    sheet = .track
+                } label: {
+                    Label("Track a Blueprint…", systemImage: "plus")
+                }
+                .disabled(model.connectionIDsInView.isEmpty || model.connections.demoChoice.isActive || !model.canChangeTracked)
+                .help(model.connections.demoChoice.isActive ? "Demo Mode has its own sample Blueprints." : "Track a Blueprint with a software update")
+            }
+        }
+    }
+
+    private func rows(_ list: [TrackedBlueprint]) -> some View {
+                ForEach(list) { tracked in
                     Label(tracked.blueprintName, systemImage: "square.stack.3d.up")
                         .badge(model.latestCounts(tracked.id).map { Text($0.counts.percentText) })
                         .tag(DashboardModel.Selection.blueprint(tracked.id))
                         .contextMenu {
-                            Button("Refresh") { Task { await model.refresh(tracked.id) } }
+                            Button("Refresh") { Task { await model.refreshAnnouncing(tracked.id) } }
                             Button("Compare with a Group…") { sheet = .compare(tracked.id) }
                             Button("Set Update Start…") { sheet = .updateStarted(tracked.id) }
                             Button("Notifications…") { sheet = .notifications(tracked.id) }
@@ -208,19 +305,6 @@ struct SidebarView: View {
                                 .disabled(!model.canChangeTracked)
                         }
                 }
-            }
-        }
-        .toolbar {
-            ToolbarItem {
-                Button {
-                    sheet = .track
-                } label: {
-                    Label("Track a Blueprint…", systemImage: "plus")
-                }
-                .disabled(model.connectionID == nil || model.connections.demoChoice.isActive || !model.canChangeTracked)
-                .help(model.connections.demoChoice.isActive ? "Demo Mode has its own sample Blueprints." : "Track a Blueprint with a software update")
-            }
-        }
     }
 }
 

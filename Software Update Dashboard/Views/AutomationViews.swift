@@ -63,8 +63,17 @@ struct AutomationSettingsSections: View {
                     Text(hours == 0 ? "Off" : hours == 1 ? "Every hour" : "Every \(hours) hours").tag(hours)
                 }
             }
-            Text("Reads every tracked Blueprint of the connection in use, one after another, and keeps each refresh in its history. "
-                 + "A refresh that fails keeps the previous one and is tried again at the next interval.")
+            Picker("Connections", selection: Binding(get: { automation.model.connections.readsEveryConnection },
+                                                 set: { automation.model.connections.readsEveryConnection = $0 })) {
+                Text("The connection in use").tag(false)
+                Text("Every connection").tag(true)
+            }
+            // one short line for the choice made, then what holds for both
+            Text(automation.model.connections.readsEveryConnection
+                 ? "Refreshes the tracked Blueprints of every saved connection, also those the window doesn’t show. The menu bar item shows the same."
+                 : "Refreshes the tracked Blueprints shown in the window. The menu bar item shows the same.")
+                .font(.callout).foregroundStyle(.secondary)
+            Text("Each refresh is kept in its history. A refresh that fails keeps the previous one and is tried again at the next interval.")
                 .font(.callout).foregroundStyle(.secondary)
         }
         Section {
@@ -134,13 +143,41 @@ struct MenuBarContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if model.trackedBlueprints.isEmpty {
-                Text(model.connectionID == nil ? "No connection" : "No tracked Blueprints").foregroundStyle(.secondary)
+            if model.heldBlueprints.isEmpty {
+                Text(model.connectionIDsHeld.isEmpty ? "No connection" : "No tracked Blueprints").foregroundStyle(.secondary)
             }
-            ForEach(model.trackedBlueprints) { tracked in
+            // with several connections, each one’s Blueprints under its name
+            ForEach(model.connectionIDsHeld, id: \.self) { id in
+                let tracked = model.trackedBlueprints(of: id)
+                if model.connectionIDsHeld.count > 1 && !tracked.isEmpty {
+                    Text(model.connectionName(id))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                ForEach(tracked) { tracked in row(tracked) }
+            }
+            if automation.isOn {
+                Text(AutomationLine.text(automation)).font(.caption).foregroundStyle(.secondary)
+            }
+            Divider()
+            HStack {
+                Button("Refresh All") { model.startRefreshAll(everyHeld: true) }
+                    .disabled(model.heldBlueprints.isEmpty || !model.refreshing.isEmpty)
+                Spacer()
+                Button("Open Window") { open() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(12)
+        .frame(width: 300)
+    }
+
+    private func row(_ tracked: TrackedBlueprint) -> some View {
                 let percent = model.latestCounts(tracked.id)?.counts.percentOnTarget
-                Button {
-                    model.selection = .blueprint(tracked.id)
+                return Button {
+                    model.show(trackedID: tracked.id)
                     open()
                 } label: {
                     HStack(spacing: 8) {
@@ -158,23 +195,9 @@ struct MenuBarContent: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hovered = $0 ? tracked.id : (hovered == tracked.id ? nil : hovered) }
-                .accessibilityLabel("\(tracked.blueprintName), \(percent.map { "\($0.formatted()) percent on target" } ?? "not read yet")"
+                // the share as the screen writes it (rounded down to 0.1), never the raw number
+                .accessibilityLabel("\(tracked.blueprintName), \(percent.map { "\(CategoryCounts.shareText($0)) on target" } ?? "not read yet")"
                                     + (model.refreshing.contains(tracked.id) ? ", refreshing" : ""))
-            }
-            if automation.isOn {
-                Text(AutomationLine.text(automation)).font(.caption).foregroundStyle(.secondary)
-            }
-            Divider()
-            HStack {
-                Button("Refresh All") { model.startRefreshAll() }
-                    .disabled(model.trackedBlueprints.isEmpty || !model.refreshing.isEmpty)
-                Spacer()
-                Button("Open Window") { open() }
-                    .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(12)
-        .frame(width: 300)
     }
 
     private func open() {
@@ -206,6 +229,38 @@ struct NotificationSheet: View {
     private var isDemo: Bool { model.connections.demoChoice.isActive }
 
     var body: some View {
+        SheetFrame(title: "Notifications for “\(model.tracked(trackedID)?.blueprintName ?? "This Blueprint")”", systemImage: "bell") {
+            form
+        } footer: {
+            Spacer()
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Save") {
+                let rule = NotificationRule(shareLevel: shareOn ? level : nil, failedOrStuck: failedOrStuck)
+                Task {
+                    await model.notifier.setRule(rule, for: trackedID, demo: isDemo)
+                    // a refused permission stays on screen
+                    if model.notifier.problem(demo: isDemo) == nil || !rule.isOn { dismiss() } else { savedRule = rule }
+                }
+            }
+            .keyboardShortcut(.defaultAction)
+        }
+        .frame(width: 440)
+        // turned off in System Settings: said as soon as the sheet opens
+        .task { await model.notifier.checkPermission(demo: isDemo) }
+        // back from System Settings: checked again, as Open at login is
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await model.notifier.checkPermission(demo: isDemo) }
+        }
+        .onAppear {
+            let rule = model.notifier.rule(for: trackedID, demo: isDemo)
+            shareOn = rule.shareLevel != nil
+            level = rule.shareLevel ?? NotificationRule.defaultLevel
+            failedOrStuck = rule.failedOrStuck
+        }
+    }
+
+    private var form: some View {
         Form {
             Section {
                 Toggle("When the share on target crosses a level", isOn: $shareOn)
@@ -213,7 +268,7 @@ struct NotificationSheet: View {
                     .disabled(!shareOn)
                 Toggle("When devices are newly failed or stuck", isOn: $failedOrStuck)
             } header: {
-                Text("Notify Me for “\(model.tracked(trackedID)?.blueprintName ?? "This Blueprint")”")
+                Text("Notify Me")
             } footer: {
                 Text(isDemo ? "Demo Mode sends no notifications: the activity log shows what it would have sent."
                      : "Only a change between two refreshes notifies, never the first refresh.")
@@ -230,31 +285,8 @@ struct NotificationSheet: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 440)
-        // turned off in System Settings: said as soon as the sheet opens
-        .task { await model.notifier.checkPermission(demo: isDemo) }
-        // back from System Settings: checked again, as Open at login is
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            Task { await model.notifier.checkPermission(demo: isDemo) }
-        }
-        .onAppear {
-            let rule = model.notifier.rule(for: trackedID, demo: isDemo)
-            shareOn = rule.shareLevel != nil
-            level = rule.shareLevel ?? NotificationRule.defaultLevel
-            failedOrStuck = rule.failedOrStuck
-        }
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-            ToolbarItem(placement: .confirmationAction) {
-                Button("Save") {
-                    let rule = NotificationRule(shareLevel: shareOn ? level : nil, failedOrStuck: failedOrStuck)
-                    Task {
-                        await model.notifier.setRule(rule, for: trackedID, demo: isDemo)
-                        // a refused permission stays on screen
-                        if model.notifier.problem(demo: isDemo) == nil || !rule.isOn { dismiss() } else { savedRule = rule }
-                    }
-                }
-            }
-        }
+        // the sheet is as tall as its form: no scrolling inside it
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

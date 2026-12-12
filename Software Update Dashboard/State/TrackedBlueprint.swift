@@ -125,9 +125,20 @@ nonisolated enum TrackedBlueprintList {
         if let data = try? JSONEncoder().encode(tracked) { defaults.set(data, forKey: key) }
     }
 
-    /// Demo mode’s tracked Blueprints: the iPad update and the Mac update.
+    /// Demo mode’s tracked Blueprints: the iPad update and the Mac update of
+    /// the demo organization (Contoso, or Contoso Europe, whose Mac update has
+    /// the same name as Contoso’s).
     static func demo(connectionID: UUID) -> [TrackedBlueprint] {
-        [
+        if connectionID == Connection.demoJamfPlatformEurope.id {
+            let europe = DemoSoftwareUpdate.Organization.contosoEurope
+            return [
+                TrackedBlueprint(id: UUID(uuidString: "D0D50001-0000-4000-8000-000000000011")!, connectionID: connectionID,
+                                 blueprintID: europe.iPadBlueprintID, blueprintName: europe.iPadBlueprintName),
+                TrackedBlueprint(id: UUID(uuidString: "D0D50001-0000-4000-8000-000000000012")!, connectionID: connectionID,
+                                 blueprintID: europe.macBlueprintID, blueprintName: europe.macBlueprintName),
+            ]
+        }
+        return [
             TrackedBlueprint(id: UUID(uuidString: "D0D50001-0000-4000-8000-000000000001")!, connectionID: connectionID,
                              blueprintID: DemoSoftwareUpdate.iPadBlueprintID, blueprintName: "Contoso – iPad Update"),
             TrackedBlueprint(id: UUID(uuidString: "D0D50001-0000-4000-8000-000000000002")!, connectionID: connectionID,

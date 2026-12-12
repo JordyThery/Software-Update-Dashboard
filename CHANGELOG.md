@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 — 2026-12-12
+
+- **All Connections:** with two or more connections saved, choose All Connections in the connection picker or the Connection menu to see every organization in one window. The Overview has a section per connection with its summary and Blueprints, and one line across them all; the sidebar lists each connection’s Blueprints under its name. A connection that can’t be read says why in its own section, with Try Again, while the others are read as usual. All Connections lasts until you quit the app.
+- **Content Caches** with All Connections shows each connection as one compact line, with its health counts, when it was read and Refresh, that opens to its caching Blueprints. Below it, one table lists every cache with its connection and the same columns as with one connection. The filter now sits next to the cache count, and a Blueprint’s caches by site use only its own connection’s caches.
+- **Find a Device** lets you choose between This Connection and All Connections when you have more than one connection. It starts with what the window shows, says what it searches, and names the connection of each match. It also has its own toolbar symbol.
+- **Overview:** each Blueprint’s card says in words what its progress bar shows, for example “5 need attention · 3 not updatable”. With All Connections the Overview keeps a readable width.
+- **Device list:** a target version limited by the device’s hardware is now written in the normal text color, with a colored warning sign beside it, so it is easier to read.
+- **Find a Device and Notifications** now look like the app’s other sheets, with a title and the buttons at the bottom.
+- **PDF reports:** with All Connections, the report is made as one PDF per connection, named after it, so each organization gets only its own. A combined PDF is the second choice; its first page warns that it covers several organizations and lists them.
+- **Automatic refresh** (Settings › Automation) can refresh the connection in use or every connection, also those the window doesn’t show. The menu bar item shows the same Blueprints, and with several connections a notification names its connection.
+- **A sign-in that isn’t accepted** now reads “Sign-in failed: the client ID or secret isn’t accepted.”, with where to change them, the same on the Overview, in Content Caches and on a Blueprint’s page. The server’s full answer is in the activity log.
+- **Demo Mode** has a second sample organization, Contoso Europe (Demo), so All Connections (Demo) can be tried, and a new Demo Situation, One Connection Can’t Be Read.
+
 ## 0.4.4 — 2026-12-03
 
 - Requests to Jamf and for Apple’s release data identify Software Update Dashboard by name and version, as Jamf recommends.

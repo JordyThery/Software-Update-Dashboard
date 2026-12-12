@@ -235,7 +235,7 @@ The CHANGELOG is the record of each release from 0.3.1 on (0.3.1 to 0.3.4, 0.4.0
 
 ## Several connections at once (decided by Jordy on 2026-12-10)
 
-Not started; the code waits for Jordy’s go. A view of the tracked Blueprints of every saved connection in one window. Read only, as now: every connection’s client stays GET and HEAD only, with the same four read permissions. The stored data keeps its names. In the app’s words it is “connections” (or “organizations”), never another word for the people behind them.
+Built on branch `several-connections` (steps 1 to 7, below). A view of the tracked Blueprints of every saved connection in one window. Read only, as now: every connection’s client stays GET and HEAD only, with the same four read permissions. The stored data keeps its names. In the app’s words it is “connections” (or “organizations”), never another word for the people behind them.
 
 ### How it is tied to one connection today
 
@@ -279,6 +279,16 @@ Not started; the code waits for Jordy’s go. A view of the tracked Blueprints o
 **Tests.** Unit tests on two `MockServer` tenants: results kept apart per connection, one failing while the other finishes, one slow while the other finishes, leaving “All” dropping only the other connections, notifications with the connection’s name, Find a Device across connections, the PDF grouped per connection, and the stored data unchanged. The live check stays on the one production role, which has no second tenant to read, so “All” isn’t part of it.
 
 **Order.** 1. The model per connection (no visible change with one connection). 2. “All Connections”: the Overview, sidebar and Blueprint header. 3. Failures and progress per connection. 4. Automatic refresh, menu bar item, notifications. 5. PDF and Find a Device. 6. Content Caches. 7. Demo Mode, once JTKit has the second demo organization. Steps 1 to 6 can be built and unit-tested before the JTKit change, but the release waits for it, because the release check and screenshots run in Demo Mode.
+
+### Built (branch `several-connections`, 2026-12-10 and 2026-12-11): steps 1 to 7
+
+Steps 1 to 6 are built and unit-tested on two to four made-up organizations (JTKit’s demo Platform server behind `MockServer`). Step 7 (2026-12-11, JTKit 1.16.0): Demo Mode has Contoso (Demo) and Contoso Europe (Demo) (`Connection.demoJamfPlatformEurope`, with `DemoSoftwareUpdate.Organization.contosoEurope` and its own caches), so “All Connections (Demo)” can be chosen; the Demo Situation “One Connection Can’t Be Read” turns on `jamfPlatformEuropeServer.isUnreachable`. The other Demo Situations act on Contoso (Server Time Zone Set Wrong on Contoso only). `DemoSmokeUITests` (test17, test18) and the screenshots cover it. A refused sign-in reads the same everywhere (`ConnectionsModel.failureText`: JTKit’s plain sentence and hint, then the app’s hint once). Different from the plan above:
+
+- With one connection the PDF report keeps its names (“All Blueprints Report …”, “Software Update Dashboard Report”), so nothing changes for one connection. The connection’s name is in the title and file name only for a connection’s own report with All Connections.
+- “Refresh the connection in use” reads what the window shows: with All Connections, every connection in the window. “Every connection” also keeps the other connections’ results while the window shows one. The menu bar item opens a Blueprint of a connection the window doesn’t show by switching the window to that connection.
+- A connection “couldn’t be read” when every Blueprint of its last run failed. There is no separate sign-in check.
+- With All Connections, the caches table leaves out Pressure and Top Content to make room for Connection. The detail still shows them.
+- The connection picker uses JTKit 1.16.0’s `.active(selection:all:demo:)`, so its VoiceOver name stays “Connection”.
 
 ### What would need a JTKit change (when Apps.xcworkspace is free)
 
