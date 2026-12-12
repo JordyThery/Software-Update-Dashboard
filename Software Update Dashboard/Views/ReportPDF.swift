@@ -18,6 +18,8 @@ enum ReportPDF {
         var fromHistory = false
         /// The content caches in each site of its devices; empty: none found.
         var sites: [SiteCaches] = []
+        /// Its connection’s name, in a report of several connections.
+        var connectionName: String?
 
         /// This session’s refresh, else the newest saved one, else none.
         init(tracked: TrackedBlueprint, result: RefreshResult?, saved: HistorySnapshot?, snapshots: [HistoryEntry]) {
@@ -52,28 +54,63 @@ enum ReportPDF {
     /// Gray text dark enough for paper (about 7.5:1 on white); the report is always light.
     static let secondaryInk = Color(white: 0.35)
 
-    /// “Software Update Dashboard Report” (“ — Demo” in Demo Mode).
-    static func title(demo: Bool) -> String {
-        "Software Update Dashboard Report" + (demo ? " — Demo" : "")
+    /// “Software Update Dashboard Report” (“ — Demo” in Demo Mode); with a
+    /// connection’s name, or “All Connections”, after it.
+    static func title(demo: Bool, connection: String? = nil) -> String {
+        // a demo connection’s name already says Demo
+        "Software Update Dashboard Report" + (connection.map { " — \($0)" } ?? "")
+            + (demo && connection?.contains("(Demo)") != true ? " — Demo" : "")
+    }
+
+    /// One organization in a combined report: its name, its summary line and its Blueprints.
+    struct Organization {
+        var name: String
+        var line: String
+        var parts: [Part]
+    }
+
+    /// The combined report of several connections: a first page that says it
+    /// covers several organizations and lists them, so it isn’t sent to one of
+    /// them by mistake; then each connection from a new page, every Blueprint
+    /// naming its connection.
+    static func makeCombined(_ organizations: [Organization], demo: Bool, created: Date = Date()) async -> Data {
+        let title = title(demo: demo, connection: "All Connections")
+        var blocks: [(view: AnyView, newPage: Bool)] = []
+        blocks.append((AnyView(ReportTitle(title: title, created: created, count: organizations.map(\.parts.count).reduce(0, +))), false))
+        blocks.append((AnyView(ReportOrganizations(organizations: organizations.map { ($0.name, $0.line) })), false))
+        // a connection without tracked Blueprints is only listed on the first page
+        for organization in organizations where !organization.parts.isEmpty {
+            blocks.append((AnyView(ReportConnectionHeader(name: organization.name, line: organization.line)), true))
+            for (index, part) in organization.parts.enumerated() {
+                var named = part
+                named.connectionName = organization.name
+                for (number, view) in sections(named).enumerated() {
+                    blocks.append((view, number == 0 && index > 0))
+                }
+            }
+        }
+        return await render(blocks, title: title)
     }
 
     /// The PDF: a title, then each Blueprint from a new page. Drawn block by
     /// block on the main thread (the renderer needs it), giving way between
     /// blocks so the window stays responsive.
-    static func make(_ parts: [Part], demo: Bool, created: Date = Date()) async -> Data {
+    static func make(_ parts: [Part], demo: Bool, created: Date = Date(), connection: String? = nil) async -> Data {
+        let title = title(demo: demo, connection: connection)
         var blocks: [(view: AnyView, newPage: Bool)] = []
-        blocks.append((AnyView(ReportTitle(title: title(demo: demo), created: created, count: parts.count)), false))
+        blocks.append((AnyView(ReportTitle(title: title, created: created, count: parts.count)), false))
         for (index, part) in parts.enumerated() {
             for (number, view) in sections(part).enumerated() {
                 blocks.append((view, number == 0 && index > 0))
             }
         }
-        return await render(blocks, title: title(demo: demo))
+        return await render(blocks, title: title)
     }
 
     /// One Blueprint’s blocks, in the dashboard’s order.
     static func sections(_ part: Part) -> [AnyView] {
-        var views: [AnyView] = [AnyView(ReportBlueprintHeader(tracked: part.tracked, result: part.result, fromHistory: part.fromHistory))]
+        var views: [AnyView] = [AnyView(ReportBlueprintHeader(tracked: part.tracked, result: part.result, fromHistory: part.fromHistory,
+                                                              connectionName: part.connectionName))]
         guard let result = part.result else { return views }
         views.append(AnyView(ProgressSection(counts: result.counts, pastDeadline: result.pastDeadline)))
         views.append(AnyView(CategoryGrid(counts: result.counts)))
@@ -82,7 +119,7 @@ enum ReportPDF {
         views.append(AnyView(MajorsSection(result: result)))
         if !part.fromHistory { views.append(AnyView(BlueprintHealthSection(result: result, versionsOnly: true))) }
         views.append(AnyView(HistoryChart(snapshots: part.snapshots)))
-        views.append(AnyView(DeadlineZonesSection(result: result)))
+        views += deadlineBlocks(result)
         if !result.replacements.isEmpty { views.append(AnyView(ReplacementSection(result: result))) }
         let attention = attentionDevices(result)
         if attention.isEmpty {
@@ -97,6 +134,23 @@ enum ReportPDF {
             }
         }
         return views
+    }
+
+    /// Deadline rows per block: a row can take three lines, so a block always fits a page unscaled.
+    static let deadlineRowsPerBlock = 12
+
+    /// Deadline per Time Zone as a table with fixed columns, in blocks of
+    /// `deadlineRowsPerBlock` rows, so a long one goes on over the next page
+    /// instead of being squeezed onto one.
+    static func deadlineBlocks(_ result: RefreshResult) -> [AnyView] {
+        let rows = DeadlineRows.rows(result.zones, devices: result.devices)
+        guard !rows.isEmpty else { return [AnyView(DeadlineZonesSection(result: result))] }
+        let hasMacNote = result.zones.contains { $0.unusual == DeadlineZones.macNote }
+        return stride(from: 0, to: rows.count, by: deadlineRowsPerBlock).map { start in
+            let end = min(start + deadlineRowsPerBlock, rows.count)
+            return AnyView(ReportDeadlineRows(title: start == 0 ? "Deadline per Time Zone" : "Deadline per Time Zone (continued)",
+                                              rows: Array(rows[start..<end]), isLast: end == rows.count, macNote: hasMacNote))
+        }
     }
 
     /// The devices whose diagnosis needs someone to look, not on target, by name.
@@ -166,14 +220,94 @@ struct ReportTitle: View {
     }
 }
 
+/// Some rows of Deadline per Time Zone in the PDF: fixed column widths, so
+/// words never wrap letter by letter, and a header on every block.
+struct ReportDeadlineRows: View {
+    let title: String
+    let rows: [DeadlineRow]
+    /// The last block: the notes under the table.
+    var isLast = true
+    var macNote = false
+
+    static let zoneWidth: CGFloat = 180
+    static let countWidth: CGFloat = 44
+    static let deadlineWidth: CGFloat = 175
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            row("Time zone and target", "Devices", "Deadline", "Note", isHeader: true).font(.caption).foregroundStyle(ReportPDF.secondaryInk)
+            ForEach(rows) { item in
+                row(item.title, "\(item.deviceCount)", item.deadline, item.unusual ?? "")
+            }
+            if isLast {
+                if macNote { Text(DeadlineZones.macNote + ".").font(.callout) }
+                Text("Deadlines reported by the devices are shown in this Mac’s time zone; computed ones in each device’s local time.")
+                    .font(.caption).foregroundStyle(ReportPDF.secondaryInk)
+            }
+        }
+    }
+
+    private func row(_ zone: String, _ count: String, _ deadline: String, _ note: String, isHeader: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(zone).frame(width: Self.zoneWidth, alignment: .leading)
+            Text(count).monospacedDigit().frame(width: Self.countWidth, alignment: .trailing)
+            Text(deadline).frame(width: Self.deadlineWidth, alignment: .leading)
+            Text(note).font(isHeader ? .caption : .callout).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A combined report’s first page: it covers several organizations, which.
+struct ReportOrganizations: View {
+    let organizations: [(name: String, line: String)]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("This report covers \(organizations.count) organizations")
+                .font(.title3.weight(.semibold))
+            Text("Send each organization only its own report (Export Report as PDF, one PDF per connection), not this one.")
+                .font(.callout).foregroundStyle(ReportPDF.secondaryInk)
+            ForEach(Array(organizations.enumerated()), id: \.offset) { _, organization in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(organization.name).font(.headline)
+                    Text(organization.line).font(.callout).foregroundStyle(ReportPDF.secondaryInk)
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(ReportPDF.secondaryInk, lineWidth: 1))
+    }
+}
+
+/// Where a connection starts in a combined report.
+struct ReportConnectionHeader: View {
+    let name: String
+    let line: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name).font(.title.weight(.semibold))
+            Text(line).font(.callout).foregroundStyle(ReportPDF.secondaryInk)
+        }
+    }
+}
+
 /// A Blueprint’s name, rule, scope and the refresh the report comes from.
 struct ReportBlueprintHeader: View {
     let tracked: TrackedBlueprint
     let result: RefreshResult?
     var fromHistory = false
+    /// In a report of several connections: whose Blueprint it is.
+    var connectionName: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
+            if let connectionName {
+                Text(connectionName).font(.callout.weight(.semibold)).foregroundStyle(ReportPDF.secondaryInk)
+            }
             Text(tracked.blueprintName).font(.title2.weight(.semibold))
             if let result {
                 Text(result.rule)

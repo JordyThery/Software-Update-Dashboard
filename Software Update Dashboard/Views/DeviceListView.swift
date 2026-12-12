@@ -44,11 +44,14 @@ struct DeviceListView: View {
                 HStack(spacing: 3) {
                     Text(device.targetVersion ?? (device.category == .targetUnknown ? "Unknown" : "–"))
                     // not by color alone: a symbol, a help tag and the spoken label say it too
+                    // the warning is the symbol’s colour; the version stays readable in the normal colour
                     if limited {
-                        Image(systemName: "exclamationmark.triangle").imageScale(.small).accessibilityHidden(true)
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .symbolRenderingMode(.multicolor)
+                            .imageScale(.small)
+                            .accessibilityHidden(true)
                     }
                 }
-                .foregroundStyle(limited ? .orange : .primary)
                 .help([limited ? DeviceDetailText.hardwareLimit(device) : nil, device.targetReason].compactMap { $0 }.joined(separator: "\n"))
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(device.targetVersion ?? (device.category == .targetUnknown ? "Unknown" : "None"))
@@ -61,6 +64,13 @@ struct DeviceListView: View {
             .width(min: 90, ideal: 110)
             TableColumn("Diagnosis", value: \.diagnosis)
                 .width(min: 200, ideal: 320)
+        }
+        .overlay {
+            // a search or filter that leaves nothing: say so
+            if devices.isEmpty && !result.devices.isEmpty {
+                if !search.isEmpty { ContentUnavailableView.search(text: search) }
+                else { ContentUnavailableView("No Devices in This Category", systemImage: "line.3.horizontal.decrease.circle") }
+            }
         }
         .contextMenu(forSelectionType: DeviceStatus.ID.self) { ids in
             Button("Open in Jamf Pro") { model.open(pages(ids)) }
@@ -186,7 +196,7 @@ struct DeviceListView: View {
     }
 
     private func pages(_ ids: Set<DeviceStatus.ID>) -> [URL] {
-        model.pages(of: result.devices.filter { ids.contains($0.id) })
+        model.pages(of: result.devices.filter { ids.contains($0.id) }, in: result.tracked.id)
     }
 
     private func inspect(_ ids: Set<DeviceStatus.ID>) {
@@ -215,7 +225,7 @@ struct DeviceDetailView: View {
             }
             Section("Device") {
                 LabeledContent("Serial number", value: device.serial)
-                if let page = model.pages(of: [device]).first {
+                if let page = model.pages(of: [device], in: result.tracked.id).first {
                     Button("Open in Jamf Pro") { model.open([page]) }
                         .help("Opens the device’s page in Jamf Pro in your browser, read-only")
                 } else {
@@ -385,12 +395,12 @@ struct DeviceDetailView: View {
         }
         .formStyle(.grouped)
         .sheet(isPresented: $showsStatusItems) {
-            StatusItemsView(model: model, device: device)
+            StatusItemsView(model: model, device: device, connectionID: result.tracked.connectionID)
         }
     }
 
     private var failureText: String? {
-        DeviceDetailText.failures(count: device.failureCount, time: device.errorTime, serverTimeZone: model.connections.serverTimeZone)
+        DeviceDetailText.failures(count: device.failureCount, time: device.errorTime, serverTimeZone: model.connections.serverTimeZone(for: result.tracked.connectionID))
     }
 
     /// Apple dates a release by its day: “26 Oct 2026”, without a time,

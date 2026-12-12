@@ -24,19 +24,24 @@ struct StatusItemsView: View {
         return items.filter { $0.item.key.localizedCaseInsensitiveContains(filter) || ($0.item.value ?? "").localizedCaseInsensitiveContains(filter) }
     }
 
-    /// A device of a tracked Blueprint.
-    init(model: DashboardModel, device: DeviceStatus) {
+    /// A device of a tracked Blueprint, on that Blueprint’s connection.
+    init(model: DashboardModel, device: DeviceStatus, connectionID: UUID) {
         self.model = model
+        self.connectionID = connectionID
         name = device.name.isEmpty ? device.serial : device.name
-        read = { try await model.statusItems(managementID: device.managementID, isComputer: device.isComputer) }
+        read = { try await model.statusItems(managementID: device.managementID, isComputer: device.isComputer, connectionID: connectionID) }
     }
 
-    /// A Mac by its management ID (a content cache).
-    init(model: DashboardModel, name: String, managementID: String?) {
+    /// A Mac by its management ID (a content cache), on its connection.
+    init(model: DashboardModel, name: String, managementID: String?, connectionID: UUID?) {
         self.model = model
+        self.connectionID = connectionID
         self.name = name
-        read = { try await model.statusItems(managementID: managementID, isComputer: true) }
+        read = { try await model.statusItems(managementID: managementID, isComputer: true, connectionID: connectionID) }
     }
+
+    /// The connection the report is read from: its server time zone dates the items.
+    private let connectionID: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -125,7 +130,7 @@ struct StatusItemsView: View {
 
     /// A status item’s time, written by Jamf Pro in its own zone, in this Mac’s.
     private func lastUpdate(_ item: JamfPro.StatusItem) -> String {
-        guard let text = item.lastUpdateTime, let date = JamfPro.serverDate(text, timeZone: model.connections.serverTimeZone) else {
+        guard let text = item.lastUpdateTime, let date = JamfPro.serverDate(text, timeZone: connectionID.map(model.connections.serverTimeZone(for:)) ?? model.connections.serverTimeZone) else {
             return item.lastUpdateTime ?? "–"
         }
         return date.formatted(date: .abbreviated, time: .shortened)

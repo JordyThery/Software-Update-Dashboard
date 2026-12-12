@@ -65,12 +65,12 @@ private enum ByteText {
 /// Blueprints that send Apple’s content caching declaration. Read only.
 struct CachesView: View {
     @Bindable var model: DashboardModel
-    @State private var selection: CacheRow.ID?
-    @State private var sortOrder = [KeyPathComparator(\CacheRow.healthRank, order: .reverse)]
+    @State private var selection: ConnectionCacheRow.ID?
+    @State private var sortOrder = [KeyPathComparator(\ConnectionCacheRow.healthRank, order: .reverse)]
 
     private var caches: CachesModel { model.caches }
 
-    private var rows: [CacheRow] {
+    private var rows: [ConnectionCacheRow] {
         let all = caches.latest?.caches ?? []
         let filtered = all.filter { row in
             switch caches.filter {
@@ -79,10 +79,10 @@ struct CachesView: View {
             case .unplanned: row.isUnplanned
             }
         }.filter { row in caches.siteFilter.map { $0.site == row.site } ?? true }
-        return filtered.sorted(using: sortOrder)
+        return filtered.map { ConnectionCacheRow(row: $0) }.sorted(using: sortOrder)
     }
 
-    private var selected: CacheRow? { selection.flatMap { id in caches.latest?.caches.first { $0.id == id } } }
+    private var selected: CacheRow? { selection.flatMap { id in caches.latest?.caches.first { ConnectionCacheRow(row: $0).id == id } } }
 
     var body: some View {
         Group {
@@ -93,7 +93,7 @@ struct CachesView: View {
                     } description: {
                         Text("No Mac’s inventory in Jamf says content caching is activated. Read \(Plural.count(latest.computersRead, "Mac")) \(latest.date.formatted(.relative(presentation: .named))).")
                     } actions: {
-                        Button("Refresh") { Task { await caches.sweep() } }.disabled(caches.isSweeping)
+                        Button("Refresh") { Task { await caches.sweepAnnouncing() } }.disabled(caches.isSweeping)
                     }
                 } else {
                     content(latest)
@@ -107,7 +107,7 @@ struct CachesView: View {
                 } description: {
                     Text("The content caches haven’t been read yet.")
                 } actions: {
-                    Button("Read Content Caches") { Task { await caches.sweep() } }
+                    Button("Read Content Caches") { Task { await caches.sweepAnnouncing() } }
                 }
             } else if let error = caches.error {
                 ContentUnavailableView {
@@ -115,7 +115,7 @@ struct CachesView: View {
                 } description: {
                     Text(error)
                 } actions: {
-                    Button("Try Again") { Task { await caches.sweep() } }
+                    Button("Try Again") { Task { await caches.sweepAnnouncing() } }
                 }
             } else {
                 ContentUnavailableView {
@@ -123,7 +123,7 @@ struct CachesView: View {
                 } description: {
                     Text("Find the Macs with an activated content cache, what they serve and save, and the Blueprints that set them up. Reads every Mac’s inventory from Jamf; nothing changes in Jamf.")
                 } actions: {
-                    Button("Read Content Caches") { Task { await caches.sweep() } }
+                    Button("Read Content Caches") { Task { await caches.sweepAnnouncing() } }
                 }
             }
         }
@@ -142,7 +142,7 @@ struct CachesView: View {
                 .background(.bar)
                 .accessibilityElement(children: .combine)
             } else if let latest = caches.latest, let error = caches.error {
-                RefreshStoppedBanner(error: error, shown: latest.date) { Task { await caches.sweep() } }
+                RefreshStoppedBanner(error: error, shown: latest.date) { Task { await caches.sweepAnnouncing() } }
             } else if let problem = caches.saveProblem {
                 WarningBanner(text: "The last sweep couldn’t be saved on this Mac, so the trend keeps it only until the app quits.",
                               detail: problem) {
@@ -153,14 +153,6 @@ struct CachesView: View {
         .navigationTitle("Content Caches")
         .navigationSubtitle(caches.latest.map { "Read \($0.date.formatted(.relative(presentation: .named)))" } ?? "")
         .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Show", selection: Binding(get: { caches.filter }, set: { caches.filter = $0 })) {
-                    ForEach(CacheFilter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(!caches.hasCaches)
-            }
             ToolbarItem {
                 if caches.isSweeping {
                     Button {
@@ -171,7 +163,7 @@ struct CachesView: View {
                     .help("Stop reading from Jamf (\(caches.progress?.text ?? "starting"))")
                 } else {
                     Button {
-                        Task { await caches.sweep() }
+                        Task { await caches.sweepAnnouncing() }
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
@@ -198,23 +190,27 @@ struct CachesView: View {
             ForEach(latest.problems, id: \.self) { WarningLabel($0).font(.callout) }
             if !latest.blueprints.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Caching Blueprints").font(.headline)
+                    Text("Caching Blueprints").font(.headline).accessibilityAddTraits(.isHeader)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                         ForEach(latest.blueprints) { CachingBlueprintCard(blueprint: $0) }
                     }
                 }
             }
-            HStack(alignment: .firstTextBaseline) {
-                Text("Caches").font(.headline)
+            CachesHeaderRow(count: "\(rows.count) of \(Plural.count(latest.caches.count, "cache"))",
+                            filter: Binding(get: { caches.filter }, set: { caches.filter = $0 }),
+                            hasCaches: caches.hasCaches) {
                 if let site = caches.siteFilter {
                     // from a Blueprint’s “by site” line: say so, and how to see them all
                     Text("in \(site.name)").foregroundStyle(.secondary)
                     Button("Show All Sites") { caches.siteFilter = nil }.buttonStyle(.link)
                 }
-                Spacer()
-                Text("\(rows.count) of \(Plural.count(latest.caches.count, "cache"))").foregroundStyle(.secondary).monospacedDigit()
             }
-            CachesTable(rows: rows, selection: $selection, sortOrder: $sortOrder)
+            CachesTable(rows: rows, showsConnection: false, selection: $selection, sortOrder: $sortOrder)
+                .overlay {
+                    if rows.isEmpty && !latest.caches.isEmpty {
+                        NoMatchingCaches(filter: caches.filter) { caches.filter = .all; caches.siteFilter = nil }
+                    }
+                }
         }
         .padding(20)
     }
@@ -262,14 +258,17 @@ struct CachingBlueprintCard: View {
                     Text("Configured").foregroundStyle(.secondary)
                     Text(Plural.count(blueprint.configured.count, "Mac")).monospacedDigit()
                 }
+                .accessibilityElement(children: .combine)
                 GridRow {
                     Text("Activated").foregroundStyle(.secondary)
                     Text("\(blueprint.activated)").monospacedDigit()
                 }
+                .accessibilityElement(children: .combine)
                 GridRow {
                     Text("Declaration applied").foregroundStyle(.secondary)
                     Text("\(blueprint.applied)").monospacedDigit()
                 }
+                .accessibilityElement(children: .combine)
             }
             .font(.callout)
             if let settings = blueprint.settings {
@@ -315,19 +314,44 @@ struct CachingBlueprintCard: View {
 }
 
 /// One row per cache, sortable on every column.
+/// A filter that leaves the caches table empty: says so, with Show All.
+struct NoMatchingCaches: View {
+    let filter: CacheFilter
+    let showAll: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(filter == .attention ? "No Caches Need Attention" : filter == .unplanned ? "Every Cache Has a Caching Blueprint" : "No Caches Here",
+                  systemImage: filter == .attention ? "checkmark.circle" : "line.3.horizontal.decrease.circle")
+        } actions: {
+            Button("Show All Caches", action: showAll)
+        }
+    }
+}
+
+/// The caches table of both pages: one connection’s, and All Connections’
+/// with a Connection column first.
 struct CachesTable: View {
-    let rows: [CacheRow]
-    @Binding var selection: CacheRow.ID?
-    @Binding var sortOrder: [KeyPathComparator<CacheRow>]
+    let rows: [ConnectionCacheRow]
+    /// All Connections: which connection each cache belongs to.
+    let showsConnection: Bool
+    @Binding var selection: ConnectionCacheRow.ID?
+    @Binding var sortOrder: [KeyPathComparator<ConnectionCacheRow>]
 
     var body: some View {
         Table(rows, selection: $selection, sortOrder: $sortOrder) {
-            TableColumn("Health", value: \.healthRank) { row in
+            if showsConnection {
+                TableColumn("Connection", value: \.connectionName) { Text($0.connectionName) }
+                    .width(min: 100, ideal: 140)
+            }
+            TableColumn("Health", value: \.healthRank) { item in
+                let row = item.row
                 CacheHealthLabel(level: row.health.level)
                     .help(row.health.reasons.joined(separator: "\n"))
             }
             .width(min: 80, ideal: 90)
-            TableColumn("Mac", value: \.name) { row in
+            TableColumn("Mac", value: \.name) { item in
+                let row = item.row
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.name)
                     if row.isUnplanned { Text("No caching Blueprint").font(.caption).foregroundStyle(.secondary) }
@@ -336,12 +360,14 @@ struct CachesTable: View {
             .width(min: 120, ideal: 160)
             TableColumn("Site", value: \.siteText) { Text($0.siteText) }
                 .width(min: 80, ideal: 120)
-            TableColumn("Last Contact", value: \.contactSort) { row in
+            TableColumn("Last Contact", value: \.contactSort) { item in
+                let row = item.row
                 Text(row.lastContact.map { $0.formatted(.relative(presentation: .named)) } ?? "–")
                     .help(row.lastContact?.formatted(date: .abbreviated, time: .shortened) ?? "")
             }
             .width(min: 90, ideal: 110)
-            TableColumn("Used", value: \.usedSort) { row in
+            TableColumn("Used", value: \.usedSort) { item in
+                let row = item.row
                 VStack(alignment: .leading, spacing: 2) {
                     Text(row.limit.map { "\(bytesText(row.used)) of \(bytesText($0))" } ?? bytesText(row.used)).monospacedDigit()
                     if let share = row.usedShare {
@@ -350,18 +376,19 @@ struct CachesTable: View {
                 }
             }
             .width(min: 110, ideal: 140)
-            TableColumn("Pressure", value: \.pressureSort) { row in
-                Text(row.pressure.map { "\($0)%" } ?? "–").monospacedDigit()
+            TableColumn("Pressure", value: \.pressureSort) { item in
+                Text(item.row.pressure.map { "\($0)%" } ?? "–").monospacedDigit()
             }
             .width(min: 60, ideal: 70)
-            TableColumn("Served", value: \.servedSort) { Text(bytesText($0.savings.served)).monospacedDigit() }
+            TableColumn("Served", value: \.servedSort) { Text(bytesText($0.row.savings.served)).monospacedDigit() }
                 .width(min: 70, ideal: 90)
-            TableColumn("Saved", value: \.savedSort) { row in
+            TableColumn("Saved", value: \.savedSort) { item in
+                let row = item.row
                 Text(bytesText(row.savings.saved)).monospacedDigit()
                     .help(row.savings.since.map { "Since \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
             }
             .width(min: 70, ideal: 90)
-            TableColumn("Top Content", value: \.topSort) { Text($0.topCategory?.name ?? "–") }
+            TableColumn("Top Content", value: \.topSort) { Text($0.row.topCategory?.name ?? "–") }
                 .width(min: 90, ideal: 120)
         }
     }
@@ -387,9 +414,11 @@ extension CacheRow {
 struct CacheDetailView: View {
     let model: DashboardModel
     let row: CacheRow
+    /// The connection’s caches the row comes from; the connection in use’s by default.
+    var source: CachesModel?
     @State private var showsStatusItems = false
 
-    private var caches: CachesModel { model.caches }
+    private var caches: CachesModel { source ?? model.caches }
 
     var body: some View {
         ScrollView {
@@ -417,7 +446,7 @@ struct CacheDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .sheet(isPresented: $showsStatusItems) {
-            StatusItemsView(model: model, name: row.name, managementID: row.managementID)
+            StatusItemsView(model: model, name: row.name, managementID: row.managementID, connectionID: caches.targetID)
         }
     }
 
@@ -531,6 +560,15 @@ struct CacheDetailView: View {
         }
     }
 
+    /// The trend chart in one sentence for VoiceOver: the reads it covers
+    /// and the bytes served and saved over them.
+    private func spokenTrend(_ deltas: [ContentCacheRules.Delta]) -> String {
+        guard let first = deltas.first?.to, let last = deltas.last?.to else { return "" }
+        let served = deltas.reduce(Int64(0)) { $0 + $1.served }
+        let saved = deltas.reduce(Int64(0)) { $0 + $1.saved }
+        return "\(Plural.count(deltas.count, "read")) from \(first.formatted(date: .abbreviated, time: .omitted)) to \(last.formatted(date: .abbreviated, time: .omitted)): served \(bytesText(served)), saved \(bytesText(saved))."
+    }
+
     private var trend: some View {
         let deltas = caches.deltas(of: row.id)
         let resets = deltas.filter(\.isReset)
@@ -561,6 +599,8 @@ struct CacheDetailView: View {
                 .chartForegroundStyleScale(["Saved": Color.green, "Fetched from Apple": Color.secondary.opacity(0.5)])
                 .chartYAxisLabel("GB")
                 .frame(height: 160)
+                .accessibilityLabel("Trend chart")
+                .accessibilityValue(spokenTrend(deltas))
                 Text("Bytes served per sweep, and how many of them were saved.").font(.callout).foregroundStyle(.secondary)
                 ForEach(resets, id: \.to) { reset in
                     Text("Dashed line: the counters restarted before the read of \(reset.to.formatted(date: .abbreviated, time: .omitted)); the trend counts on from there.")
@@ -583,7 +623,7 @@ struct DetailSection<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             content
         }
     }
@@ -621,7 +661,7 @@ struct SiteCachesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Content Caches by Site").font(.headline)
+            Text("Content Caches by Site").font(.headline).accessibilityAddTraits(.isHeader)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 6) {
                 ForEach(sites) { site in
                     GridRow {

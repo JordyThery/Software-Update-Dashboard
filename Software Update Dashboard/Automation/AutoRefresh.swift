@@ -2,8 +2,10 @@ import Foundation
 import Observation
 
 /// Automatic refresh (Settings › Automation): every 1, 4 or 8 hours, all
-/// tracked Blueprints of the connection in use, one after another, each
-/// saved in the history like a manual refresh, then one content cache sweep. A refresh that fails keeps
+/// tracked Blueprints of the connection in use (with “Refresh every
+/// connection”, of every connection: `ConnectionsModel.readsEveryConnection`),
+/// each connection’s one after another, up to three connections at a time,
+/// each saved in the history like a manual refresh, then one content cache sweep. A refresh that fails keeps
 /// the previous one and is tried again at the next interval, never sooner.
 /// The wait counts time asleep (the continuous clock), so after a sleep it
 /// runs once to catch up, then waits a whole interval again.
@@ -86,22 +88,26 @@ final class AutoRefresh {
         return following > now ? following : now.addingTimeInterval(interval)
     }
 
-    /// Refreshes every tracked Blueprint once, one after another (never in
-    /// parallel). Stop ends it after the Blueprint being read.
+    /// Refreshes every tracked Blueprint of the connections held once, a
+    /// connection’s one after another (never two of a connection in
+    /// parallel). Stop ends it with the Blueprints being read.
     func runOnce() async {
         guard !isRunning else { return }
         isRunning = true
         let task = Task { [model] () -> [String] in
             var problems: [String] = []
-            for tracked in model.trackedBlueprints {
-                if Task.isCancelled { break }
-                await model.refresh(tracked.id)
-                if let error = model.errors[tracked.id] { problems.append("\(tracked.blueprintName): \(error)") }
+            let ids = model.connectionIDsHeld
+            let read = Set(await model.read(connections: ids))
+            // the connection named when there are several, so its failure is told apart
+            for tracked in model.heldBlueprints where read.contains(tracked.id) {
+                if let error = model.errors[tracked.id] {
+                    let name = ids.count > 1 ? "\(model.connectionName(tracked.connectionID)) – \(tracked.blueprintName)" : tracked.blueprintName
+                    problems.append("\(name): \(error)")
+                }
             }
             // then the content caches, once per run
             if !Task.isCancelled {
-                await model.caches.sweep()
-                if let error = model.caches.error { problems.append("Content caches: \(error)") }
+                problems += await model.sweepCaches(of: ids)
             }
             return problems
         }

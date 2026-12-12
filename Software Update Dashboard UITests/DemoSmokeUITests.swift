@@ -222,7 +222,87 @@ final class DemoSmokeUITests: JTKitUITestCase {
         XCTAssertTrue(any("Rotterdam Studio").exists, "A site without a cache isn't listed")
     }
 
+    /// Connection › All Connections (Demo): the Overview has a section per
+    /// demo organization, the sidebar lists each one's Blueprints under its
+    /// name, and the Mac update's name, the same in both, is there twice.
+    func test17AllConnections() {
+        chooseAllConnections()
+        XCTAssertTrue(anyContaining("2 connections").waitForExistence(timeout: 30), "The Overview has no line across the connections")
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20),
+                      "Contoso Europe's Blueprint isn't in the sidebar")
+        XCTAssertTrue(app.outlines.staticTexts[iPadBlueprint].exists, "Contoso's Blueprint isn't in the sidebar")
+        XCTAssertEqual(app.outlines.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", macBlueprint, macBlueprint)).count,
+                       2, "The Mac update isn't listed once per organization")
+        XCTAssertTrue(any("Contoso Europe (Demo)").exists, "Contoso Europe has no section")
+        XCTAssertFalse(anyContaining("couldn’t be read").exists, "A connection failed with Sample Data")
+    }
+
+    /// Demo Situation › One Connection Can't Be Read, with All Connections:
+    /// Contoso Europe's section says so with Try Again, Contoso is read;
+    /// Sample Data reads both again.
+    func test18OneConnectionUnreadable() {
+        chooseAllConnections()
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20), "All Connections didn't open")
+        chooseDemoSituation("One Connection Can’t Be Read")
+        XCTAssertTrue(anyContaining("1 connection couldn’t be read").waitForExistence(timeout: 60), "The line across doesn't count the failure")
+        XCTAssertTrue(anyContaining("Couldn’t be read:").exists, "Contoso Europe's section doesn't say why")
+        XCTAssertTrue(app.buttons["Try Again"].exists, "The section has no Try Again")
+        XCTAssertTrue(anyContaining("updatable on target").exists, "Contoso wasn't read")
+        chooseDemoSituation("Sample Data")
+        XCTAssertTrue(waitForGone(anyContaining("couldn’t be read"), timeout: 60), "The failure stayed after Sample Data")
+    }
+
+    /// Find a Device with All Connections (Demo): it starts on All
+    /// Connections and finds Contoso Europe's Mac; This Connection
+    /// (Contoso) doesn't, and Search All Connections finds it again.
+    func test19FindDeviceScope() {
+        chooseAllConnections()
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20), "All Connections didn't open")
+        XCTAssertTrue(anyContaining("updatable on target").waitForExistence(timeout: 30), "The overview shows no progress")
+        tap(app.menuBars.menuBarItems["Device"])
+        tap(app.menuItems["Find a Device…"])
+        XCTAssertTrue(anyContaining("in all connections").waitForExistence(timeout: 10), "Find a Device doesn't start on All Connections")
+        let field = app.textFields.matching(NSPredicate(format: "placeholderValue == %@", "Serial number or name")).firstMatch
+        type("Office Mac 01", into: field)
+        // a match's name in the list, not the field's own text
+        let match = app.descendants(matching: .any).matching(NSPredicate(
+            format: "elementType != %d AND (label BEGINSWITH %@ OR value BEGINSWITH %@)",
+            XCUIElement.ElementType.textField.rawValue, "Office Mac 01", "Office Mac 01")).firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 10), "All Connections doesn't find Contoso Europe's Mac")
+        tap(app.radioButtons["This Connection"].firstMatch)
+        XCTAssertTrue(anyContaining("in Contoso (Demo)").waitForExistence(timeout: 10), "The hint doesn't name the connection")
+        XCTAssertTrue(waitForGone(match, timeout: 10), "This Connection still lists Contoso Europe's Mac")
+        tap(app.buttons["Search All Connections"].firstMatch)
+        XCTAssertTrue(match.waitForExistence(timeout: 10), "Search All Connections doesn't find it again")
+        tap(app.buttons["Cancel"].firstMatch)
+    }
+
+    /// Content Caches with All Connections (Demo): a line per organization,
+    /// both organizations' caches in one table with the single page's
+    /// columns, and the filter next to the count.
+    func test20AllConnectionsCaches() {
+        chooseAllConnections()
+        XCTAssertTrue(app.outlines.staticTexts["Contoso Europe – iPad Update"].waitForExistence(timeout: 20), "All Connections didn't open")
+        openSidebar("Content Caches")
+        XCTAssertTrue(deviceRow("Studio Mac 05").waitForExistence(timeout: 30), "Contoso's caches aren't listed")
+        XCTAssertTrue(deviceRow("Office Mac 01").waitForExistence(timeout: 30), "Contoso Europe's caches aren't listed")
+        XCTAssertTrue(app.groups.matching(NSPredicate(format: "label BEGINSWITH %@", "Contoso Europe (Demo),")).firstMatch.exists,
+                      "Contoso Europe has no line")
+        XCTAssertTrue(deviceRow("72%").exists, "The table has no Pressure")
+        tap(app.radioButtons["Needs Attention"].firstMatch)
+        XCTAssertTrue(waitForGone(deviceRow("Office Mac 01"), timeout: 10), "The filter didn't hide the caches that are OK")
+        XCTAssertTrue(deviceRow("Studio Mac 05").exists, "The filter hid a cache with a warning")
+        tap(app.radioButtons["All"].firstMatch)
+    }
+
     // MARK: Helpers
+
+    /// Connection › All Connections (Demo).
+    private func chooseAllConnections() {
+        XCTAssertTrue(window(titled: "Overview").waitForExistence(timeout: 20), "The overview did not open")
+        tap(app.menuBars.menuBarItems["Connection"])
+        tap(app.menuItems["All Connections (Demo)"])
+    }
 
     /// Selects a tracked Blueprint in the sidebar; its window title follows.
     private func openBlueprint(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
