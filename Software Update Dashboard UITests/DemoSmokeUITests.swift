@@ -210,7 +210,7 @@ final class DemoSmokeUITests: JTKitUITestCase {
         XCTAssertTrue(deviceRow("Studio Mac 05").waitForExistence(timeout: 20), "The caches aren't listed")
         XCTAssertTrue(deviceRow("Loaner Mac 01").exists, "The faulty cache isn't listed")
         tap(deviceRow("Studio Mac 05"))
-        XCTAssertTrue(any("Cache pressure 72 % in the last hour").waitForExistence(timeout: 10), "The detail doesn't say why")
+        XCTAssertTrue(any("Cache pressure 72% in the last hour").waitForExistence(timeout: 10), "The detail doesn't say why")
         XCTAssertTrue(any("Trend").exists, "The detail has no trend")
         tap(app.radioButtons["No Caching Blueprint"].firstMatch, timeout: 10)
         XCTAssertTrue(deviceRow("Studio Mac 07").waitForExistence(timeout: 10), "The cache without a caching Blueprint isn't listed")

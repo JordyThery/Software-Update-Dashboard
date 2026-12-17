@@ -184,6 +184,12 @@ struct MenuBarContent: View {
                         Circle().fill(ShareLevel.color(percent)).frame(width: 9, height: 9).accessibilityHidden(true)
                         Text(tracked.blueprintName).lineLimit(1)
                         Spacer(minLength: 12)
+                        // the last refresh wasn’t complete: the share is the last complete one’s
+                        if model.isIncomplete(tracked.id) {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                .help(model.incompleteLine(tracked.id) ?? "")
+                                .accessibilityHidden(true)
+                        }
                         Text(percent.map { CategoryCounts.shareText($0) } ?? "–")
                             .monospacedDigit().foregroundStyle(.secondary)
                         if model.refreshing.contains(tracked.id) { ProgressView().controlSize(.mini) }
@@ -197,6 +203,7 @@ struct MenuBarContent: View {
                 .onHover { hovered = $0 ? tracked.id : (hovered == tracked.id ? nil : hovered) }
                 // the share as the screen writes it (rounded down to 0.1), never the raw number
                 .accessibilityLabel("\(tracked.blueprintName), \(percent.map { "\(CategoryCounts.shareText($0)) on target" } ?? "not read yet")"
+                                    + (model.incompleteLine(tracked.id).map { ". \($0)" } ?? "")
                                     + (model.refreshing.contains(tracked.id) ? ", refreshing" : ""))
     }
 

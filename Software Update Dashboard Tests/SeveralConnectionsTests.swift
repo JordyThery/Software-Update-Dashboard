@@ -29,6 +29,11 @@ nonisolated final class TwoOrganizations: Sendable {
     /// The host refuses every request with 403 while on.
     func setRefusing(_ on: Bool, for host: String) { router.set { if on { $0.refusing.insert(host) } else { $0.refusing.remove(host) } } }
 
+    /// The host refuses every device’s status report (403) while on: a read that fails, not “no report” (404).
+    func setStatusFailing(_ on: Bool, for host: String) {
+        router.set { if on { $0.statusFailing.insert(host) } else { $0.statusFailing.remove(host) } }
+    }
+
     /// The host refuses the sign-in with 401 while on, as Jamf answers a wrong client secret.
     func setSignInRefused(_ on: Bool, for host: String) {
         router.set { if on { $0.signInRefused.insert(host) } else { $0.signInRefused.remove(host) } }
@@ -69,6 +74,7 @@ nonisolated final class TwoOrganizations: Sendable {
             var delays: [String: TimeInterval] = [:]
             var refusing: Set<String> = []
             var signInRefused: Set<String> = []
+            var statusFailing: Set<String> = []
         }
         private let lock = NSLock()
         private var switches = Switches()
@@ -107,6 +113,8 @@ nonisolated final class TwoOrganizations: Sendable {
             var response: MockResponse
             if current.signInRefused.contains(host) && request.url.lastPathComponent == "token" {
                 response = .json(401, #"{"error":"unauthorized_client","error_description":"Invalid client or Invalid client credentials"}"#)
+            } else if current.statusFailing.contains(host) && request.url.path().hasSuffix("/status-items") {
+                response = .json(403, #"{"httpStatus":403,"errors":[{"code":"FORBIDDEN","description":"Refused by the test"}]}"#)
             } else if current.refusing.contains(host) {
                 response = .json(403, #"{"httpStatus":403,"errors":[{"code":"FORBIDDEN","description":"Refused by the test"}]}"#)
             } else {

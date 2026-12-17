@@ -10,6 +10,8 @@ extension StatusCategory {
         case .failed: .failure
         case .notStarted, .noActivity: .attention
         case .unsupported, .offline, .noReport, .targetUnknown: .neutral
+        // not measured because its status couldn’t be read: something to look at
+        case .notRead: .attention
         }
     }
 
@@ -25,6 +27,7 @@ extension StatusCategory {
         case .offline: "wifi.slash"
         case .noReport: "questionmark.circle"
         case .targetUnknown: "scope"
+        case .notRead: "exclamationmark.icloud"
         }
     }
 }

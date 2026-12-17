@@ -223,6 +223,8 @@ struct BlueprintCard: View {
                     }
                     if model.errors[tracked.id] != nil {
                         WarningLabel("The last refresh stopped; showing an earlier one").font(.callout)
+                    } else if let line = model.incompleteLine(tracked.id) {
+                        WarningLabel(line).font(.callout)
                     }
                 } else if let error = model.errors[tracked.id] {
                     if error == DashboardModel.stopped {

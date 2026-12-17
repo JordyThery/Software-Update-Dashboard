@@ -344,6 +344,10 @@ struct DeviceDetailView: View {
                 if model.isInspecting(device, in: result.tracked.id) {
                     ProgressView("Inspecting…").controlSize(.small)
                 } else if let inspection = model.inspection(of: device, in: result.tracked.id) {
+                    // how old it is: a refresh since may have changed what the device reports
+                    if let line = model.inspectionLine(of: device, in: result.tracked.id) {
+                        Text(line).font(.callout).foregroundStyle(.secondary)
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Likely cause").font(.subheadline).foregroundStyle(.secondary)
                         Text(inspection.cause).font(.headline)

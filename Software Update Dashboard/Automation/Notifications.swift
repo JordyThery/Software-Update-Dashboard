@@ -32,7 +32,8 @@ nonisolated enum RefreshNotices {
 
     static func between(previous: [DeviceStatus]?, current: [DeviceStatus], rule: NotificationRule,
                         name: String) -> [RefreshNotice] {
-        guard let previous, rule.isOn else { return [] }
+        // never the first refresh, nor the first with devices: every failed device would be “new”
+        guard let previous, !previous.isEmpty, rule.isOn else { return [] }
         var notices: [RefreshNotice] = []
         if let level = rule.shareLevel, let before = CategoryCounts(previous).percentOnTarget,
            let now = CategoryCounts(current).percentOnTarget {
@@ -113,9 +114,36 @@ final class Notifier {
     init(defaults: UserDefaults, activityLog: ActivityLog) {
         self.defaults = defaults
         self.activityLog = activityLog
-        let data = defaults.data(forKey: Self.rulesKey)
-        let saved = data.flatMap { try? JSONDecoder().decode([String: NotificationRule].self, from: $0) } ?? [:]
+        let (saved, copy) = Self.readRules(from: defaults)
         rules = Dictionary(uniqueKeysWithValues: saved.compactMap { key, rule in UUID(uuidString: key).map { ($0, rule) } })
+        if let copy {
+            activityLog.recordAction("The notification rules couldn’t be read", note: "A copy of them is kept under \(copy). "
+                                     + "Notifications are off until they are set again.", isWarning: true)
+        }
+    }
+
+    /// The saved rules, and where a value that can’t be read was copied: as
+    /// the tracked list’s, under `notificationRules.unreadable-<date and
+    /// time>`, an earlier copy of the same value never made twice. Rules saved
+    /// after that replace the unreadable value; the copy stays.
+    nonisolated static func readRules(from defaults: UserDefaults, now: Date = .now) -> (rules: [String: NotificationRule], unreadableCopy: String?) {
+        guard let value = defaults.object(forKey: rulesKey) else { return ([:], nil) }
+        if let data = value as? Data, let rules = try? JSONDecoder().decode([String: NotificationRule].self, from: data) {
+            return (rules, nil)
+        }
+        let copies = defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("\(rulesKey).unreadable") }
+        if let earlier = copies.first(where: { ($0.value as? NSObject) == (value as? NSObject) }) {
+            return ([:], earlier.key)
+        }
+        let stamp = "\(rulesKey).\(FileCopies.unreadableStamp(now))"
+        var copyKey = stamp
+        var number = 2
+        while defaults.object(forKey: copyKey) != nil {
+            copyKey = "\(stamp)-\(number)"
+            number += 1
+        }
+        defaults.set(value, forKey: copyKey)
+        return ([:], copyKey)
     }
 
     func rule(for id: UUID, demo: Bool) -> NotificationRule { (demo ? demoRules[id] : rules[id]) ?? NotificationRule() }

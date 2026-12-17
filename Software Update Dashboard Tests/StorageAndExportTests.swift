@@ -231,7 +231,13 @@ struct RefreshAndDemoTests {
         #expect(model.tracked(tracked.id) == nil && model.trackedBlueprints.count == 1)
         #expect(model.snapshots(tracked.id).isEmpty)
         #expect(model.connections.defaults.object(forKey: TrackedBlueprintList.key) == nil)
+        // a change of the connections held only keeps it away
+        model.connectionChanged()
+        #expect(model.trackedBlueprints.count == 1)
         // a new demo session starts with both again
+        model.connections.demo.isOn = false
+        model.connectionChanged()
+        model.connections.demo.isOn = true
         model.connectionChanged()
         #expect(model.trackedBlueprints.count == 2)
     }

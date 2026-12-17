@@ -46,7 +46,8 @@ nonisolated struct HistorySnapshot: Sendable, Hashable, Codable, Identifiable {
     /// which changes with this Mac’s region and clock format.
     var ruleKey: String?
     var counts: CategoryCounts
-    /// The measured devices: those whose target was unknown aren’t kept.
+    /// The measured devices: those whose target was unknown or whose status
+    /// couldn’t be read aren’t kept.
     var devices: [DeviceStatus]
     /// The Blueprint’s scope at the time, as Jamf Pro groups (nil in entries
     /// saved before the scope was kept).
@@ -58,7 +59,9 @@ nonisolated struct HistorySnapshot: Sendable, Hashable, Codable, Identifiable {
 
     /// The target rules of this version.
     /// 3 (0.1.1): this Blueprint’s earlier step, and the newer of the reported and inventory versions.
-    static let currentRules = 3
+    /// 4 (0.5.1): the update step picked per device, a status that couldn’t be read isn’t measured,
+    /// and a device without a contact date isn’t offline.
+    static let currentRules = 4
 
     var id: Date { date }
 
@@ -68,7 +71,7 @@ nonisolated struct HistorySnapshot: Sendable, Hashable, Codable, Identifiable {
         self.target = target
         self.ruleKey = ruleKey
         self.rules = rules
-        self.devices = devices.filter { $0.category != .targetUnknown }
+        self.devices = devices.filter(\.category.isMeasured)
         self.scope = scope
         counts = CategoryCounts(self.devices)
     }

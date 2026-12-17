@@ -26,12 +26,13 @@ nonisolated enum HelpContent {
         "On target: the device runs its target version or a newer one. The newer of the version the device reports and the one in Jamf Pro’s inventory counts, so a device that just installed counts as soon as either shows it.",
         "No report: Jamf Pro has no software update status for the device, and it was in contact recently.",
         "Unsupported: no release applies to the device’s hardware, or it can’t run the major release its target belongs to.",
-        "Offline: the device hasn’t contacted Jamf Pro for more than 30 days.",
+        "Offline: the device hasn’t contacted Jamf Pro for more than 30 days. When Jamf Pro has no contact date for a device, its newest status report counts instead; with neither, it isn’t called offline.",
         "No activity: the device’s last status report is from before the update started, so it says nothing about this update.",
         "Other update: the device is downloading or installing a version below its target, for example an earlier step of this Blueprint.",
         "In progress: the device is downloading, has downloaded or is installing its target.",
         "Failed: the install failed, or the device reported update failures since the update started and isn’t downloading or installing anything now.",
         "Not started: the device reported since the update started, and nothing is pending.",
+        "Status not read: the device’s software update status couldn’t be read this time (a server error, a timeout or a refused read), and Jamf Pro’s inventory doesn’t show it on its target. It isn’t measured: it’s left out of the counts and the progress figure. A refresh with such devices is shown with a warning, but isn’t saved in the history and sends no notifications. Refresh again.",
         "Target unknown: the device has no target, so it isn’t measured and isn’t in any count or the history. The reason is shown, for example Apple’s release data couldn’t be read, the Blueprint has no software update for the device’s platform, Apple has no release for it, or the device runs a beta of a newer major release.",
     ])
 
@@ -40,7 +41,8 @@ nonisolated enum HelpContent {
         "Latest: the newest release Apple offers publicly that the device’s model can run, from the day Apple posts it. Minor updates: the newest public release of the device’s own major release. The deadline is Apple’s public posting date plus the Blueprint’s days, at the Blueprint’s time of day, in the device’s local time. When Apple later changes the posting date of a release that was already public, the deadline stays the one Jamf sent, as the Blueprint’s devices report it. The app remembers that deadline per Blueprint, so it keeps counting after those devices have installed, as long as the version is the rule’s target.",
         "What Jamf sent comes first: when a device reports a pending version from a declaration, after the update started, that version is its target, with the deadline the device reports. When it differs from the Blueprint’s rule, the device detail shows both.",
         "A Mac that misses its deadline picks a new time to try again. When it reports a time after the Blueprint’s deadline has passed, that is its next install attempt: the Blueprint’s deadline still counts, so the Mac stays past it, and the device detail shows the time as Next install attempt.",
-        "A deadline a device reports is a moment, shown in this Mac’s time. A deadline worked out from the rule is the device’s local time. Macs have no time zone in Jamf Pro, so their computed deadline is each Mac’s own local time.",
+        "A deadline a device reports is a moment, shown in this Mac’s time. A deadline worked out from the rule is the device’s local time. Macs have no time zone in Jamf Pro, so their computed deadline is each Mac’s own local time. Whether a Mac is past that deadline is judged in the time zone of the Mac running this app, so for a Mac in another time zone it can be a few hours off.",
+        "A Blueprint with several software updates: each device is measured against the one for its own platform, and where the updates’ conditions compare OS versions, the one for its version. A device none of them applies to is Target unknown. When several still apply to the same devices, the dashboard says so, and each device is measured against the first.",
         "The device detail says where each target and deadline comes from.",
     ])
 

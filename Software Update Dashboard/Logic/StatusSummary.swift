@@ -1,26 +1,37 @@
 import Foundation
 import JTKit
 
-/// How many devices are in each category. Devices whose target is unknown
-/// are counted apart: never in the total, the progress figure or the history.
+/// How many devices are in each category. Devices that aren’t measured
+/// (target unknown, or status not read) are counted apart: never in the
+/// total, the progress figure or the history.
 nonisolated struct CategoryCounts: Sendable, Hashable, Codable {
     var counts: [StatusCategory: Int]
     /// Devices without a target (not saved).
     var targetUnknown = 0
+    /// Devices whose update status couldn’t be read (not saved).
+    var notRead = 0
 
     init(_ devices: [DeviceStatus]) {
         var counts = Dictionary(uniqueKeysWithValues: StatusCategory.measured.map { ($0, 0) })
-        for device in devices where device.category != .targetUnknown { counts[device.category, default: 0] += 1 }
+        for device in devices where device.category.isMeasured { counts[device.category, default: 0] += 1 }
         self.counts = counts
         targetUnknown = devices.count { $0.category == .targetUnknown }
+        notRead = devices.count { $0.category == .notRead }
     }
 
     init(counts: [StatusCategory: Int]) {
-        self.counts = counts.filter { $0.key != .targetUnknown }
+        self.counts = counts.filter { $0.key.isMeasured }
         targetUnknown = counts[.targetUnknown] ?? 0
+        notRead = counts[.notRead] ?? 0
     }
 
-    subscript(_ category: StatusCategory) -> Int { category == .targetUnknown ? targetUnknown : counts[category] ?? 0 }
+    subscript(_ category: StatusCategory) -> Int {
+        switch category {
+        case .targetUnknown: targetUnknown
+        case .notRead: notRead
+        default: counts[category] ?? 0
+        }
+    }
     /// The measured devices.
     var total: Int { counts.values.reduce(0, +) }
     /// Whether a refresh with these counts belongs in the history: not when
@@ -48,6 +59,43 @@ nonisolated struct CategoryCounts: Sendable, Hashable, Codable {
     }
 }
 
+/// How a refresh counts (decided 2026-12-18). Only a complete refresh is
+/// saved in the history, sends notifications and becomes the one the next
+/// refresh is compared with. One that isn’t complete is still shown (its
+/// dashboard, the PDF and the summary say what is missing), and the
+/// Overview, the sidebar and the menu bar item keep the last complete one.
+nonisolated enum RefreshStanding: Equatable, Sendable {
+    case complete
+    /// The update status of this many devices couldn’t be read (`StatusCategory.notRead`).
+    case statusNotRead(Int)
+    /// No devices, where the refresh it is compared with had some: most
+    /// likely a scope group that answered empty for a moment.
+    case empty
+
+    /// - Parameter before: the devices of the refresh it is compared with; nil when there is none.
+    init(devices: [DeviceStatus], before: [DeviceStatus]?) {
+        let notRead = devices.count { $0.category == .notRead }
+        if notRead > 0 {
+            self = .statusNotRead(notRead)
+        } else if devices.isEmpty, let before, !before.isEmpty {
+            self = .empty
+        } else {
+            self = .complete
+        }
+    }
+
+    /// The dashboard’s line for a refresh that isn’t complete (after the
+    /// warning that says which devices weren’t read); nil when complete.
+    var note: String? {
+        switch self {
+        case .complete: nil
+        case .statusNotRead: "This refresh isn’t saved in the history and sends no notifications."
+        case .empty: "This refresh found no devices in the Blueprint’s scope, where the one before found some. "
+            + "It isn’t saved in the history and sends no notifications. Refresh again."
+        }
+    }
+}
+
 /// The text summary of a refresh: counts with the change since the previous
 /// one, the progress figure, the diagnoses and who needs attention.
 nonisolated enum StatusSummary {
@@ -65,6 +113,7 @@ nonisolated enum StatusSummary {
         let counts = CategoryCounts(devices)
         var lines: [String] = []
         lines.append("\(group): \(date.formatted(date: .abbreviated, time: .shortened))")
+        lines.append("  Times:      this Mac’s time zone, \(ThisMacZone.name(at: date))")
         lines.append("  Devices:    \(counts.total) (\(measuredAgainst ?? "target unknown"))")
         for category in StatusCategory.measured {
             var line = "    " + category.title.padding(toLength: 14, withPad: " ", startingAt: 0)
@@ -75,6 +124,9 @@ nonisolated enum StatusSummary {
             }
             if let note = category.note(staleDays: staleDays) { line += "  \(note)" }
             lines.append(line)
+        }
+        if counts.notRead > 0 {
+            lines.append("  Status not read: \(Plural.count(counts.notRead, "device")) not measured, not in the counts above or the progress figure")
         }
         if counts.targetUnknown > 0 {
             lines.append("  Target unknown: \(counts.targetUnknown) \(counts.targetUnknown == 1 ? "device" : "devices") not measured, "
@@ -96,12 +148,11 @@ nonisolated enum StatusSummary {
         lines.append("  Deadline:   \(late) \(late == 1 ? "device" : "devices") not on target past \(late == 1 ? "its" : "their") deadline")
         for note in notes { lines.append("  \(note)") }
         let passcodes = devices.filter {
-            $0.passcodePresent == true && ![.offline, .onTarget, .targetUnknown].contains($0.category)
+            $0.passcodePresent == true && $0.category.isMeasured && ![.offline, .onTarget].contains($0.category)
         }.count
         lines.append("  Passcode:   \(passcodes) online \(passcodes == 1 ? "device" : "devices") not on target report a passcode")
-        let unreadable = devices.filter { $0.statusProblem != nil }
-        if !unreadable.isEmpty {
-            lines.append("  Warning: the update status couldn’t be read for \(unreadable.count) \(unreadable.count == 1 ? "device" : "devices"); they count as no report. Refresh again.")
+        if let warning = StatusCategory.notReadWarning(counts.notRead) {
+            lines.append("  Warning: \(warning) This refresh isn’t saved in the history.")
         }
         let diagnoses = diagnosisCounts(devices)
         if !diagnoses.isEmpty {
@@ -125,7 +176,7 @@ nonisolated enum StatusSummary {
     /// The diagnoses of the measured devices not on target, most common
     /// first (ties in alphabetical order).
     static func diagnosisCounts(_ devices: [DeviceStatus]) -> [(diagnosis: String, count: Int)] {
-        Dictionary(grouping: devices.filter { $0.category != .onTarget && $0.category != .targetUnknown }, by: \.diagnosis)
+        Dictionary(grouping: devices.filter { $0.category != .onTarget && $0.category.isMeasured }, by: \.diagnosis)
             .map { (diagnosis: $0.key, count: $0.value.count) }
             .sorted { $0.count != $1.count ? $0.count > $1.count : $0.diagnosis < $1.diagnosis }
     }
