@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.1 — Unreleased
+## 0.5.1 — 2026-12-18
 
 - **Status reports that can’t be read** no longer raise the share on target. Such devices are shown as “Status not read” and left out of the counts and the progress figure. The dashboard, the PDF report and the summary warn about it; the refresh isn’t saved in the history and sends no notifications, and the Overview, the sidebar and the menu bar item keep showing the last complete refresh, marked with a warning symbol.
 - **A refresh that suddenly finds no devices** is shown with a warning, but isn’t saved in the history and sends no notifications. The first refresh with devices after an empty one doesn’t report every failed device as new.
