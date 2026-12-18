@@ -49,8 +49,9 @@ struct SettingsView: View {
                     leftover = model?.leftoverOfRemovedConnections()
                 }
             }
-            .keyboardShortcut(.defaultAction)
+            // Keep is the default (Return): deleting can't be undone
             Button("Keep", role: .cancel) { leftover = model?.leftoverOfRemovedConnections() }
+                .keyboardShortcut(.defaultAction)
         } message: { data in
             Text(data.message)
         }
