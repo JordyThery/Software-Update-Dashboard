@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.1 — 2026-12-18
+
+- **Status reports that can’t be read** no longer raise the share on target. Such devices are shown as “Status not read” and left out of the counts and the progress figure. The dashboard, the PDF report and the summary warn about it; the refresh isn’t saved in the history and sends no notifications, and the Overview, the sidebar and the menu bar item keep showing the last complete refresh, marked with a warning symbol.
+- **A refresh that suddenly finds no devices** is shown with a warning, but isn’t saved in the history and sends no notifications. The first refresh with devices after an empty one doesn’t report every failed device as new.
+- **Blueprints with several software updates:** each device is measured against the update for its own platform (and, where the update names OS versions, its version). A device none of them applies to is “Target unknown”, and the dashboard says when several updates apply to the same devices.
+- **A device without a contact date in Jamf Pro** is no longer called offline; its newest status report counts instead.
+- **Deleting a connection** now asks whether to delete its tracked Blueprints, their history and its content caches on this Mac too. Data left by connections deleted with an earlier version can be deleted at the bottom of Settings › Connections.
+- **Inspect** results say when the device was inspected, and whether a refresh came after.
+- **A Blueprint renamed in Jamf Pro** takes its new name in the app at the next refresh.
+- **Time zones:** the PDF report, the summary and the dashboard name this Mac’s time zone where times are shown in it. Help says that whether a Mac is past its deadline is judged in this Mac’s time zone.
+- **History chart:** the areas are stacked in the legend’s order, as the chart now says, and the PDF report adds the first and latest counts as text.
+- **PDF reports** of two connections with the same name are numbered, and the app says so.
+- **Notification choices** that can’t be read are kept aside instead of being replaced, and the activity log says so.
+- **Smaller changes:** “Cache pressure 72%” without a space; a comparison group without devices now says that it has no devices; Remove next to Update started can be undone; the history chart marks the first refresh made with these new counting rules.
+- **Demo Mode:** Find a Device opens a device of the other sample organization, and changing Settings › Automation › Connections no longer resets the Demo Situation or brings back a Blueprint you stopped tracking.
+
 ## 0.5.0 — 2026-12-12
 
 - **All Connections:** with two or more connections saved, choose All Connections in the connection picker or the Connection menu to see every organization in one window. The Overview has a section per connection with its summary and Blueprints, and one line across them all; the sidebar lists each connection’s Blueprints under its name. A connection that can’t be read says why in its own section, with Try Again, while the others are read as usual. All Connections lasts until you quit the app.

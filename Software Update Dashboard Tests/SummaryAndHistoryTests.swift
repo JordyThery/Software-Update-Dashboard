@@ -49,10 +49,14 @@ struct StatusSummaryTests {
 
     @Test("Devices whose status couldn’t be read are pointed out")
     func unreadable() {
-        let text = StatusSummary.text(group: "G", devices: [row("1", .noReport, "Update status couldn’t be read", problem: "403")],
+        let text = StatusSummary.text(group: "G", devices: [row("1", .notRead, "Update status couldn’t be read: not measured (refresh again)",
+                                                                problem: "403")],
                                       measuredAgainst: "Version 27.0.1", previous: nil, staleDays: 30, notes: ["Scope: 1 group added (A)"])
         #expect(text.contains("  Scope: 1 group added (A)\n"))
-        #expect(text.contains("Warning: the update status couldn’t be read for 1 device; they count as no report."))
+        // not measured, so not in the counts: said in words, with the warning the dashboard shows
+        #expect(text.contains("  Devices:    0 "))
+        #expect(text.contains("Status not read: 1 device not measured"))
+        #expect(text.contains("Warning: \(StatusCategory.notReadWarning(1)!) This refresh isn’t saved in the history."))
     }
 
     @Test("Diagnoses by count, then by name; on-target devices left out")

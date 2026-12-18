@@ -112,6 +112,15 @@ final class DashboardModel {
     private(set) var historyEntries: [UUID: [HistoryEntry]] = [:]
     private var newestSnapshots: [UUID: HistorySnapshot] = [:]
     private var previousSnapshots: [UUID: HistorySnapshot] = [:]
+    /// How the latest refresh of this session counts (`RefreshStanding`):
+    /// one that isn’t complete is shown, never saved or notified from.
+    private(set) var standings: [UUID: RefreshStanding] = [:]
+    /// The devices of the last complete refresh of this session: what the
+    /// next refresh is compared with for notifications (else the history’s
+    /// newest). A refresh that isn’t complete never takes its place.
+    @ObservationIgnored private var baselines: [UUID: [DeviceStatus]] = [:]
+    /// When each device was last inspected, by its key (shown in its detail).
+    private(set) var inspectedAt: [DeviceKey: Date] = [:]
     /// Jamf Pro pages waiting for a yes: more than `JamfProPages.askAbove` at once.
     var pagesToConfirm: [URL]?
     /// Demo Mode: the pages that would have opened, shown instead.
@@ -122,20 +131,30 @@ final class DashboardModel {
     @ObservationIgnored private var saved: [TrackedBlueprint]
     /// Demo mode’s two, changed in memory only.
     @ObservationIgnored private var demoTracked: [TrackedBlueprint]?
+    /// Demo Blueprints removed with Stop Tracking in this demo session: they
+    /// stay away when the connections held change (Settings › Automation).
+    @ObservationIgnored private var demoStopped: Set<UUID> = []
+    /// Demo Mode and the connections in view, as `connectionChanged` last
+    /// saw them: the demo’s state starts over only when these change.
+    @ObservationIgnored private var demoViewKey = ""
     @ObservationIgnored private var catalog: (key: String, value: AppleReleases.Catalog, date: Date)?
     /// Demo Mode’s first public posting dates (`FirstPostings`), in memory only.
     @ObservationIgnored private var demoFirstPostings: [String: Date] = [:]
     /// Demo Mode’s remembered reported deadlines (`ReportedDeadlines`), per tracked Blueprint, in memory only.
     @ObservationIgnored private var demoReportedDeadlines: [UUID: ReportedDeadlines] = [:]
     @ObservationIgnored private let historyOverride: StatusHistory?
+    /// Where every connection’s content cache folder is (`ContentCaches`); tests replace it.
+    @ObservationIgnored private let cacheFoldersOverride: URL?
     /// Where Apple’s release data comes from; tests replace it.
     @ObservationIgnored private let releasesOverride: (@Sendable () async throws -> AppleReleases.Catalog)?
     /// Changes when the list changes, so views read it again.
     private var generation = 0
 
     init(connections: ConnectionsModel, history: StatusHistory? = nil,
-         releases: (@Sendable () async throws -> AppleReleases.Catalog)? = nil, cacheArchive: CacheArchive? = nil) {
+         releases: (@Sendable () async throws -> AppleReleases.Catalog)? = nil, cacheArchive: CacheArchive? = nil,
+         cacheFolders: URL? = nil) {
         self.connections = connections
+        cacheFoldersOverride = cacheFolders
         caches = CachesModel(connections: connections, archive: cacheArchive)
         // `caches` starts as the connection in use’s
         cachesKey = connections.inUseKey
@@ -143,6 +162,7 @@ final class DashboardModel {
         historyOverride = history
         releasesOverride = releases
         (saved, unreadableTrackedCopy) = TrackedBlueprintList.read(from: connections.defaults)
+        demoViewKey = Self.demoViewKey(connections)
         // the history into memory now and after every change of connection, also without a window open
         Task { [weak self] in await self?.followConnection() }
     }
@@ -272,6 +292,7 @@ final class DashboardModel {
         let history = history
         if isDemo {
             demoTracked = heldBlueprints.filter { $0.id != id }
+            demoStopped.insert(id)
             generation += 1
         } else {
             saved.removeAll { $0.id == id }
@@ -292,11 +313,14 @@ final class DashboardModel {
         historyEntries[id] = nil
         newestSnapshots[id] = nil
         previousSnapshots[id] = nil
+        standings[id] = nil
+        baselines[id] = nil
         if !isDemo { notifier.remove(id) }
         demoReportedDeadlines[id] = nil
         results[id] = nil
         errors[id] = nil
         inspections = inspections.filter { $0.key.tracked != id }
+        inspectedAt = inspectedAt.filter { $0.key.tracked != id }
         inspectErrors[id] = nil
         if selection == .blueprint(id) { selection = .overview }
     }
@@ -350,6 +374,14 @@ final class DashboardModel {
         }
         // a read that is going took the Blueprint as it was: read once more after it
         if refreshing.contains(id) { readAgain.insert(id) } else { Task { await refresh(id) } }
+    }
+
+    /// The Blueprint was renamed in Jamf Pro: the saved name follows, without
+    /// reading again. Not in Demo Mode, whose Blueprints keep their names.
+    private func rename(_ id: UUID, to name: String) {
+        guard !isDemo, let index = saved.firstIndex(where: { $0.id == id }) else { return }
+        saved[index].blueprintName = name
+        save()
     }
 
     private func save() {
@@ -415,6 +447,133 @@ final class DashboardModel {
 
     nonisolated static let demoUnreadableCopy = "\(TrackedBlueprintList.key).unreadable-demo"
 
+    // MARK: Data of deleted connections
+
+    /// What deleted connections left on this Mac: their tracked Blueprints
+    /// (in `trackedBlueprints`, with their history folders and notification
+    /// rules) and their content cache folders. Nothing of it is shown
+    /// anywhere once the connection is gone.
+    struct LeftoverData: Equatable {
+        /// The connection just deleted, by name; nil for every removed connection.
+        var connectionName: String?
+        var blueprints: [TrackedBlueprint] = []
+        /// History folders of tracked Blueprints no longer in the list (removed before, or left by an earlier version).
+        var orphanHistories: [UUID] = []
+        /// The connections whose content cache folder is still there.
+        var cacheConnections: [UUID] = []
+        /// Notification rules of tracked Blueprints no longer in the list.
+        var orphanRules: [UUID] = []
+
+        var isEmpty: Bool { blueprints.isEmpty && orphanHistories.isEmpty && cacheConnections.isEmpty && orphanRules.isEmpty }
+
+        /// What is left, in words: “2 tracked Blueprints and their history, and its content caches”.
+        var what: String {
+            var parts: [String] = []
+            if !blueprints.isEmpty {
+                parts.append("\(Plural.count(blueprints.count, "tracked Blueprint")) with \(blueprints.count == 1 ? "its" : "their") history")
+            }
+            if !orphanHistories.isEmpty {
+                parts.append("the history of \(Plural.count(orphanHistories.count, "Blueprint")) no longer tracked")
+            }
+            if !cacheConnections.isEmpty {
+                parts.append(connectionName != nil ? "its content caches"
+                             : "the content caches of \(Plural.count(cacheConnections.count, "deleted connection"))")
+            }
+            if parts.isEmpty, !orphanRules.isEmpty { parts.append("notification settings") }
+            return ListFormatter.localizedString(byJoining: parts)
+        }
+
+        /// The question after a connection was deleted.
+        var title: String {
+            connectionName.map { "Also delete the data of “\($0)” on this Mac?" } ?? "Delete the data left by deleted connections on this Mac?"
+        }
+
+        var message: String {
+            "Still on this Mac: \(what). The app no longer shows it. Nothing is deleted in Jamf."
+        }
+    }
+
+    /// A connection was deleted in Settings › Connections: what it left on
+    /// this Mac; nil when nothing, or when it can’t be told safely (the
+    /// saved lists couldn’t be read).
+    func leftover(ofDeleted connectionID: UUID, name: String) -> LeftoverData? {
+        guard canTellLeftovers, connections.saved.record(id: connectionID) == nil else { return nil }
+        var data = LeftoverData(connectionName: name)
+        data.blueprints = saved.filter { $0.connectionID == connectionID }
+        if let folder = cacheFolders?.appending(path: connectionID.uuidString, directoryHint: .isDirectory),
+           FileManager.default.fileExists(atPath: folder.path) {
+            data.cacheConnections = [connectionID]
+        }
+        return data.isEmpty ? nil : data
+    }
+
+    /// Everything of connections no longer saved: tracked Blueprints,
+    /// history folders and notification rules of Blueprints no longer
+    /// tracked, content cache folders of connections no longer saved (Settings
+    /// › Connections offers to delete it). Nil when nothing, or when it can’t
+    /// be told safely.
+    func leftoverOfRemovedConnections() -> LeftoverData? {
+        guard canTellLeftovers else { return nil }
+        let savedIDs = Set(connections.saved.records.map(\.id))
+        var data = LeftoverData()
+        data.blueprints = saved.filter { !savedIDs.contains($0.connectionID) }
+        let trackedIDs = Set(saved.map(\.id))
+        let files = FileManager.default
+        if let folder = savedHistory?.folder {
+            data.orphanHistories = ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+                .compactMap { UUID(uuidString: $0.lastPathComponent) }
+                .filter { !trackedIDs.contains($0) }
+                .sorted { $0.uuidString < $1.uuidString }
+        }
+        if let folder = cacheFolders {
+            data.cacheConnections = ((try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [])
+                .compactMap { UUID(uuidString: $0.lastPathComponent) }
+                .filter { !savedIDs.contains($0) }
+                .sorted { $0.uuidString < $1.uuidString }
+        }
+        data.orphanRules = notifier.rules.keys.filter { !trackedIDs.contains($0) }.sorted { $0.uuidString < $1.uuidString }
+        return data.isEmpty ? nil : data
+    }
+
+    /// Only when the saved connections and tracked Blueprints were read, and
+    /// not under the release check’s live switch (its connections are in memory).
+    private var canTellLeftovers: Bool {
+        connections.saved.problem == nil && unreadableTrackedCopy == nil && !LiveLaunch.isSwitched
+    }
+
+    /// Deletes what deleted connections left (`leftover`): the tracked
+    /// Blueprints from the list, their history folders, notification rules
+    /// and the content cache folders. Saved connections are never touched;
+    /// a Blueprint of a connection saved again meanwhile is kept.
+    func deleteLeftover(_ data: LeftoverData) async {
+        guard canTellLeftovers else { return }
+        let savedIDs = Set(connections.saved.records.map(\.id))
+        let blueprints = data.blueprints.filter { !savedIDs.contains($0.connectionID) }
+        let removed = Set(blueprints.map(\.id))
+        if !removed.isEmpty {
+            saved.removeAll { removed.contains($0.id) }
+            save()
+        }
+        let stillTracked = Set(saved.map(\.id))
+        let histories = (blueprints.map(\.id) + data.orphanHistories).filter { !stillTracked.contains($0) }
+        for id in Set(histories + data.orphanRules) where !stillTracked.contains(id) { notifier.remove(id) }
+        let caches = data.cacheConnections.filter { !savedIDs.contains($0) }
+        // a read of a deleted connection still going would write again: let it end first
+        for id in histories { await running[id]?.task.value }
+        let history = savedHistory
+        let folders = cacheFolders
+        await Task.detached(priority: .utility) {
+            for id in histories { history?.remove(id) }
+            for id in caches {
+                if let folder = folders?.appending(path: id.uuidString, directoryHint: .isDirectory) {
+                    try? FileManager.default.removeItem(at: folder)
+                }
+            }
+        }.value
+        connections.activityLog.recordAction("Deleted data left by deleted connections on this Mac",
+                                             note: data.connectionName.map { "\($0): \(data.what)" } ?? data.what)
+    }
+
     // MARK: Demo situations
 
     /// Switches Demo Mode’s situation and reads every Blueprint again, so
@@ -444,6 +603,24 @@ final class DashboardModel {
         if let folder = LiveLaunch.appFilesFolder("History") { return StatusHistory(folder: folder) }
         if TestRun.isActive { return nil }
         return (try? StatusHistory.standardFolder()).map(StatusHistory.init(folder:))
+    }
+
+    /// The saved connections’ history, also in Demo Mode (whose own
+    /// history is elsewhere): what deleting a connection’s data removes from.
+    private var savedHistory: StatusHistory? {
+        if let historyOverride { return historyOverride }
+        if let folder = LiveLaunch.appFilesFolder("History") { return StatusHistory(folder: folder) }
+        if TestRun.isActive { return nil }
+        return (try? StatusHistory.standardFolder()).map(StatusHistory.init(folder:))
+    }
+
+    /// The folder holding each saved connection’s content cache folder.
+    private var cacheFolders: URL? {
+        if let cacheFoldersOverride { return cacheFoldersOverride }
+        if let folder = LiveLaunch.appFilesFolder(CacheArchive.folderName) { return folder }
+        if TestRun.isActive { return nil }
+        return try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+            .appending(path: CacheArchive.folderName, directoryHint: .isDirectory)
     }
 
     /// Every saved refresh’s counts, oldest first, for the chart: from
@@ -495,10 +672,35 @@ final class DashboardModel {
         return ConnectionSummary.across(ids.map(summary(of:)), unreadable: ids.filter { connectionFailure($0) != nil }.count)
     }
 
-    /// The latest counts: the refresh in this session, else the newest history.
+    /// The latest counts: the refresh in this session, else the newest
+    /// history. A refresh of this session that isn’t complete (status
+    /// reports not read, or no devices where there were some) gives way to
+    /// the newest saved one: the Overview, the sidebar and the menu bar item
+    /// never show a share made from part of the devices (`isIncomplete`
+    /// says so next to it). Its own dashboard shows it, with its warning.
     func latestCounts(_ id: UUID) -> (counts: CategoryCounts, date: Date, rule: String?)? {
-        if let result = results[id] { return (result.counts, result.date, result.rule) }
+        if let result = results[id] {
+            if isIncomplete(id), let saved = snapshots(id).last { return (saved.counts, saved.date, saved.target) }
+            return (result.counts, result.date, result.rule)
+        }
         return snapshots(id).last.map { ($0.counts, $0.date, $0.target) }
+    }
+
+    /// The latest refresh of this session isn’t complete: shown, not saved, not notified from.
+    func isIncomplete(_ id: UUID) -> Bool {
+        standings[id].map { $0 != .complete } ?? false
+    }
+
+    /// What the Overview and the menu bar item say about an incomplete refresh; nil when complete.
+    func incompleteLine(_ id: UUID) -> String? {
+        switch standings[id] {
+        case .statusNotRead(let count)?:
+            "The last refresh couldn’t read the update status of \(Plural.count(count, "device")); "
+                + (snapshots(id).isEmpty ? "refresh again" : "showing the last complete refresh")
+        case .empty?:
+            "The last refresh found no devices; " + (snapshots(id).isEmpty ? "refresh again" : "showing the last complete refresh")
+        default: nil
+        }
     }
 
     // MARK: Refresh
@@ -917,9 +1119,13 @@ final class DashboardModel {
             }
             guard isCurrent(id, key: key) else { return }
             connections.noteServerTimeZone(looksWrong: result.serverTimeZoneLooksWrong, for: tracked.connectionID)
-            // only after a refresh worth saving, as the history: one that measured nothing would forget them
-            let remember = Self.reportedDeadlinesToKeep(updated: result.reportedDeadlines, previous: workflow.reportedDeadlines,
-                                                        counts: result.counts)
+            // what this refresh is compared with: this session’s last complete refresh, else the history’s newest
+            let before = baselines[id] ?? previous?.devices
+            let standing = RefreshStanding(devices: result.devices, before: before)
+            // only after a complete refresh worth saving, as the history: one that measured nothing would forget them
+            let remember = standing == .complete
+                ? Self.reportedDeadlinesToKeep(updated: result.reportedDeadlines, previous: workflow.reportedDeadlines, counts: result.counts)
+                : workflow.reportedDeadlines
             var saveProblem: String?
             if isDemo {
                 demoReportedDeadlines[id] = remember
@@ -930,8 +1136,10 @@ final class DashboardModel {
                 }.value
                 guard isCurrent(id, key: key) else { return }
             }
-            // nothing measured (the banner says so): a snapshot of zero devices would only drop the chart
-            if result.counts.isWorthSaving, let history {
+            // nothing measured (the banner says so): a snapshot of zero devices would only drop the chart;
+            // an incomplete refresh is shown with its warning, never saved (it would bend the chart)
+            if let note = standing.note { result.problems.append(note) }
+            if standing == .complete, result.counts.isWorthSaving, let history {
                 let seeds = isDemo && previous == nil ? demoHistory(result) : []
                 let snapshot = HistorySnapshot(date: result.date, target: result.rule, ruleKey: result.ruleKey, devices: result.devices,
                                                scope: result.scope)
@@ -957,15 +1165,25 @@ final class DashboardModel {
                                                      note: saveProblem, isWarning: true)
             }
             previousSnapshots[id] = previous
-            // what changed since the refresh before (this session’s, else the history’s): never on the first
-            let before = results[id]?.devices ?? previous?.devices
-            var notices = RefreshNotices.between(previous: before, current: result.devices, rule: notifier.rule(for: id, demo: isDemo),
-                                                 name: tracked.blueprintName)
-            // with two or more connections, which organization’s Blueprint it is
-            if savedConnectionCount >= 2 {
-                for index in notices.indices { notices[index].subtitle = connectionName(tracked.connectionID) }
+            // what changed since the refresh before (this session’s last complete one, else the history’s):
+            // never on the first, never from an incomplete refresh
+            if standing == .complete {
+                var notices = RefreshNotices.between(previous: before, current: result.devices, rule: notifier.rule(for: id, demo: isDemo),
+                                                     name: result.blueprintName)
+                // with two or more connections, which organization’s Blueprint it is
+                if savedConnectionCount >= 2 {
+                    for index in notices.indices { notices[index].subtitle = connectionName(tracked.connectionID) }
+                }
+                notifier.post(notices, demo: isDemo)
+                // the next refresh is compared with this one; not with one that measured nothing
+                if result.counts.isWorthSaving { baselines[id] = result.devices }
             }
-            notifier.post(notices, demo: isDemo)
+            standings[id] = standing
+            // renamed in Jamf Pro: the sidebar, the window, notifications and reports follow
+            if !isDemo, !result.blueprintName.isEmpty, result.blueprintName != tracked.blueprintName {
+                rename(id, to: result.blueprintName)
+                result.tracked.blueprintName = result.blueprintName
+            }
             results[id] = result
             // one Blueprint read: its connection can be read again
             connectionErrors[tracked.connectionID] = nil
@@ -1098,7 +1316,22 @@ final class DashboardModel {
     /// One connection’s report, to send to that organization: its tracked
     /// Blueprints only, its name in the title.
     func reportPDF(connection id: UUID, created: Date = Date()) async -> Data {
-        await ReportPDF.make(reportParts(trackedBlueprints(of: id)), demo: isDemo, created: created, connection: connectionName(id))
+        await ReportPDF.make(reportParts(trackedBlueprints(of: id)), demo: isDemo, created: created, connection: reportConnectionName(id))
+    }
+
+    /// A connection’s name in its own report: “Name (2)” for the second of
+    /// the connections in view with the same name, so their reports differ.
+    func reportConnectionName(_ id: UUID) -> String {
+        let name = connectionName(id)
+        let same = connectionIDsInView.filter { connectionName($0) == name }
+        guard same.count > 1, let index = same.firstIndex(of: id), index > 0 else { return name }
+        return "\(name) (\(index + 1))"
+    }
+
+    /// The names that two or more connections in view share.
+    var repeatedConnectionNames: [String] {
+        let names = connectionIDsInView.map(connectionName)
+        return Array(NSOrderedSet(array: names.filter { name in names.count { $0 == name } > 1 })).compactMap { $0 as? String }
     }
 
     /// The combined report of every connection in view: its first page says
@@ -1121,7 +1354,7 @@ final class DashboardModel {
 
     /// A connection’s report’s file name: its name, the day, and Demo in Demo Mode.
     func reportName(connection id: UUID, day: Date = Date()) -> String {
-        Self.fileName("\(connectionName(id)) Report", day: day, demo: isDemo)
+        Self.fileName("\(reportConnectionName(id)) Report", day: day, demo: isDemo)
     }
 
     /// Writes each connection in view’s own report into a folder, as
@@ -1147,6 +1380,7 @@ final class DashboardModel {
                 reports.failed.append((connectionName(id), error.localizedDescription))
             }
         }
+        reports.repeatedNames = repeatedConnectionNames
         return reports
     }
 
@@ -1154,15 +1388,20 @@ final class DashboardModel {
     struct ConnectionReports {
         var written: [URL] = []
         var failed: [(connection: String, reason: String)] = []
+        /// Names two or more connections share: their reports are numbered “(2)”.
+        var repeatedNames: [String] = []
 
-        /// “2 of 3 Reports Saved”, or nil when every one was.
+        /// “2 of 3 Reports Saved”, or nil when every one was and no names repeat.
         var problemTitle: String? {
-            failed.isEmpty ? nil : written.isEmpty ? "The Reports Couldn’t Be Saved"
-                : "\(written.count) of \(written.count + failed.count) Reports Saved"
+            if failed.isEmpty { return repeatedNames.isEmpty ? nil : "Reports Saved" }
+            return written.isEmpty ? "The Reports Couldn’t Be Saved" : "\(written.count) of \(written.count + failed.count) Reports Saved"
         }
 
         var problemText: String {
-            failed.map { "The report of \($0.connection) couldn’t be saved: \($0.reason)" }.joined(separator: "\n")
+            (failed.map { "The report of \($0.connection) couldn’t be saved: \($0.reason)" }
+             + repeatedNames.map { "Several connections are named “\($0)”: their reports are numbered, as “\($0) (2)”. "
+                 + "Check which organization each one is for before sending it." })
+                .joined(separator: "\n")
         }
     }
 
@@ -1269,8 +1508,8 @@ final class DashboardModel {
                             name: match.device.name.isEmpty ? match.device.serial : match.device.name, foundIn: match.date)
         // another connection’s: the window switches to it first
         if !trackedBlueprints.contains(where: { $0.id == match.trackedID }) {
-            show(trackedID: match.trackedID)
-            deviceToShow = key
+            // never left waiting when its Blueprint can’t be shown: the next page opened would flip to Devices
+            deviceToShow = show(trackedID: match.trackedID) ? key : nil
             return
         }
         selection = .blueprint(match.trackedID)
@@ -1361,8 +1600,10 @@ final class DashboardModel {
                 let found = try await workflow.run(members, rows: result.devices, context: context)
                 // a switch of connection or Stop Tracking meanwhile: nothing of it is kept
                 guard isCurrent(id, key: key) else { return }
+                let now = Date()
                 for inspection in found {
                     inspections[DeviceKey(tracked: id, device: inspection.id)] = inspection
+                    inspectedAt[DeviceKey(tracked: id, device: inspection.id)] = now
                 }
                 done += batch.count
                 inspecting.subtract(ids.map { DeviceKey(tracked: id, device: $0) })
@@ -1386,6 +1627,26 @@ final class DashboardModel {
 
     func inspection(of device: DeviceStatus, in id: UUID) -> InspectResult? {
         inspections[DeviceKey(tracked: id, device: device.id)]
+    }
+
+    /// When the device was inspected; nil when it wasn’t.
+    func inspectionDate(of device: DeviceStatus, in id: UUID) -> Date? {
+        inspectedAt[DeviceKey(tracked: id, device: device.id)]
+    }
+
+    /// “Inspected 3 hours ago, before the last refresh”: when the Inspect
+    /// shown in a device’s detail was done, and whether a refresh came after it.
+    func inspectionLine(of device: DeviceStatus, in id: UUID, now: Date = Date()) -> String? {
+        guard let date = inspectionDate(of: device, in: id) else { return nil }
+        return Self.inspectionLine(date, refreshed: results[id]?.date, now: now)
+    }
+
+    nonisolated static func inspectionLine(_ date: Date, refreshed: Date?, now: Date) -> String {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.dateTimeStyle = .named
+        formatter.unitsStyle = .full
+        let before = refreshed.map { $0 > date } ?? false
+        return "Inspected \(formatter.localizedString(for: date, relativeTo: now))" + (before ? ", before the last refresh" : "")
     }
 
     func isInspecting(_ device: DeviceStatus, in id: UUID) -> Bool {
@@ -1464,15 +1725,32 @@ final class DashboardModel {
         historyEntries = historyEntries.filter { staying.contains($0.key) }
         newestSnapshots = newestSnapshots.filter { staying.contains($0.key) }
         previousSnapshots = previousSnapshots.filter { staying.contains($0.key) }
+        standings = standings.filter { staying.contains($0.key) }
+        baselines = baselines.filter { staying.contains($0.key) }
         errors = errors.filter { staying.contains($0.key) }
         inspections = inspections.filter { staying.contains($0.key.tracked) }
+        inspectedAt = inspectedAt.filter { staying.contains($0.key.tracked) }
         forgetReleaseData()
-        demoTracked = nil
-        demoSituation = .sampleData
-        connections.demo.appleReleaseServer.isUnreachable = false
-        connections.demo.jamfPlatformEuropeServer.isUnreachable = false
-        connections.demoServerTimeZone = nil
-        notifier.demoNotificationsOff = false
+        // Demo Mode’s situation and Stop Tracking start over only when Demo Mode or the demo
+        // connections in view change; not when only the connections held do (Settings › Automation)
+        let viewKey = Self.demoViewKey(connections)
+        if viewKey != demoViewKey || !isDemo {
+            demoViewKey = viewKey
+            demoTracked = nil
+            demoStopped = []
+            demoSituation = .sampleData
+            connections.demo.appleReleaseServer.isUnreachable = false
+            connections.demo.jamfPlatformEuropeServer.isUnreachable = false
+            connections.demoServerTimeZone = nil
+            notifier.demoNotificationsOff = false
+        } else if let list = demoTracked {
+            // the demo Blueprints of the connections now held, as changed in this session
+            let edited = Dictionary(list.map { ($0.id, $0) }) { first, _ in first }
+            demoTracked = connectionIDsHeld.flatMap { TrackedBlueprintList.demo(connectionID: $0) }
+                .filter { !demoStopped.contains($0.id) }
+                .map { edited[$0.id] ?? $0 }
+            generation += 1
+        }
         // a Blueprint that stays in view stays open (or one the menu bar asked
         // for, now in view); anything else goes back to the Overview
         let inView = Set(trackedBlueprints.map(\.id))
@@ -1485,22 +1763,37 @@ final class DashboardModel {
         selection = .overview
     }
 
+    /// Demo Mode and its connections in view, for `connectionChanged`.
+    private static func demoViewKey(_ connections: ConnectionsModel) -> String {
+        connections.demoChoice.isActive ? "demo#" + connections.viewKey : "live"
+    }
+
     /// A Blueprint the menu bar item opened on a connection the window
     /// didn’t show: selected once the window shows that connection.
     @ObservationIgnored private var selectAfterChange: UUID?
 
     /// Opens a tracked Blueprint in the window (the menu bar item): when
     /// the window doesn’t show its connection, the window switches to it.
-    func show(trackedID id: UUID) {
-        guard let tracked = tracked(id) ?? saved.first(where: { $0.id == id }) else { return }
+    @discardableResult
+    func show(trackedID id: UUID) -> Bool {
         if trackedBlueprints.contains(where: { $0.id == id }) {
             selection = .blueprint(id)
-            return
+            return true
         }
-        guard !isDemo else { return }
+        if isDemo {
+            // the other demo organization’s Blueprint (Find a Device): the window switches to that organization
+            let demo = connections.demoChoice.connections.flatMap { TrackedBlueprintList.demo(connectionID: $0.id) }
+            guard let tracked = tracked(id) ?? demo.first(where: { $0.id == id }), !demoStopped.contains(id) else { return false }
+            selectAfterChange = id
+            connections.demoChoice.isAllChosen = false
+            connections.demoChoice.selectedID = tracked.connectionID
+            return true
+        }
+        guard let tracked = tracked(id) ?? saved.first(where: { $0.id == id }) else { return false }
         selectAfterChange = id
         connections.allChoice.isChosen = false
         connections.activeID = tracked.connectionID
+        return true
     }
 }
 

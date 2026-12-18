@@ -6,12 +6,56 @@ import SwiftUI
 /// zone and what the connection needs below the fields.
 struct SettingsView: View {
     let connections: ConnectionsModel
+    /// The dashboard: what a deleted connection left on this Mac, and deleting it.
+    var model: DashboardModel?
     /// Ends the “Server Time Zone Set Wrong” Demo Situation (its Use UTC).
     var endDemoServerTimeZone: () -> Void = {}
+    /// The question after a connection was deleted: also delete its data on this Mac?
+    @State private var question: DashboardModel.LeftoverData?
+    /// Data of connections removed earlier, offered below the list.
+    @State private var leftover: DashboardModel.LeftoverData?
 
     var body: some View {
         // a modifier, not a stack around it: the shared tab names itself (its tabItem)
-        tab.safeAreaInset(edge: .top, spacing: 0) {
+        tab.safeAreaInset(edge: .bottom, spacing: 0) {
+            if question == nil, let leftover {
+                VStack(spacing: 0) {
+                    Divider()
+                    HStack(spacing: 12) {
+                        Label("Data left by deleted connections is still on this Mac: \(leftover.what).", systemImage: "externaldrive")
+                            .font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Delete…") { question = leftover }
+                            .help("Delete the tracked Blueprints, history and content caches of connections that were deleted")
+                    }
+                    .padding(10)
+                }
+                .background(.background)
+            }
+        }
+        .task(id: connections.lastDeleted) {
+            guard let model else { return }
+            if let deleted = connections.lastDeleted {
+                connections.lastDeleted = nil
+                question = model.leftover(ofDeleted: deleted.id, name: deleted.name)
+            }
+            leftover = model.leftoverOfRemovedConnections()
+        }
+        .alert(question?.title ?? "", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
+               presenting: question) { data in
+            Button("Delete", role: .destructive) {
+                Task {
+                    await model?.deleteLeftover(data)
+                    leftover = model?.leftoverOfRemovedConnections()
+                }
+            }
+            // Keep is the default (Return): deleting can't be undone
+            Button("Keep", role: .cancel) { leftover = model?.leftoverOfRemovedConnections() }
+                .keyboardShortcut(.defaultAction)
+        } message: { data in
+            Text(data.message)
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
             // Demo Mode’s connection isn’t in the list below: while its Demo Situation sets a
             // server time zone, it is shown here, as a saved connection’s would be
             if connections.demoChoice.isActive, let zone = connections.demoServerTimeZone {

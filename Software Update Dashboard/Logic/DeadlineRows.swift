@@ -51,3 +51,24 @@ nonisolated enum DeadlineRows {
         return rows
     }
 }
+
+/// This Mac’s time zone, named once where times are shown in it, so a report
+/// read elsewhere can be read as moments: “Europe/Brussels, UTC+1”.
+nonisolated enum ThisMacZone {
+    static func name(_ zone: TimeZone = .current, at date: Date = Date()) -> String {
+        "\(zone.identifier), \(utcOffset(zone.secondsFromGMT(for: date)))"
+    }
+
+    /// “UTC”, “UTC+1”, “UTC-3”, “UTC+5:30”.
+    static func utcOffset(_ seconds: Int) -> String {
+        guard seconds != 0 else { return "UTC" }
+        let minutes = abs(seconds) / 60
+        let text = minutes % 60 == 0 ? "\(minutes / 60)" : String(format: "%d:%02d", minutes / 60, minutes % 60)
+        return "UTC\(seconds < 0 ? "-" : "+")\(text)"
+    }
+
+    /// The line under Deadline per Time Zone.
+    static func deadlinesLine(_ zone: TimeZone = .current, at date: Date = Date()) -> String {
+        "Deadlines reported by the devices are shown in this Mac’s time zone (\(name(zone, at: date))); computed ones in each device’s local time."
+    }
+}
