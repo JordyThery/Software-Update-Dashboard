@@ -112,13 +112,15 @@ enum ReportPDF {
         var views: [AnyView] = [AnyView(ReportBlueprintHeader(tracked: part.tracked, result: part.result, fromHistory: part.fromHistory,
                                                               connectionName: part.connectionName))]
         guard let result = part.result else { return views }
+        // what the dashboard warns about (status reports not read, several steps, …), also on paper
+        if !result.problems.isEmpty { views.append(AnyView(ReportProblems(problems: result.problems))) }
         views.append(AnyView(ProgressSection(counts: result.counts, pastDeadline: result.pastDeadline)))
         views.append(AnyView(CategoryGrid(counts: result.counts)))
         views.append(AnyView(ReadinessSection(devices: result.devices, showDevices: { _ in }, interactive: false)))
         if !part.sites.isEmpty { views.append(AnyView(SiteCachesSection(sites: part.sites))) }
         views.append(AnyView(MajorsSection(result: result)))
         if !part.fromHistory { views.append(AnyView(BlueprintHealthSection(result: result, versionsOnly: true))) }
-        views.append(AnyView(HistoryChart(snapshots: part.snapshots)))
+        views.append(AnyView(HistoryChart(snapshots: part.snapshots, showsCounts: true)))
         views += deadlineBlocks(result)
         if !result.replacements.isEmpty { views.append(AnyView(ReplacementSection(result: result))) }
         let attention = attentionDevices(result)
@@ -149,7 +151,8 @@ enum ReportPDF {
         return stride(from: 0, to: rows.count, by: deadlineRowsPerBlock).map { start in
             let end = min(start + deadlineRowsPerBlock, rows.count)
             return AnyView(ReportDeadlineRows(title: start == 0 ? "Deadline per Time Zone" : "Deadline per Time Zone (continued)",
-                                              rows: Array(rows[start..<end]), isLast: end == rows.count, macNote: hasMacNote))
+                                              rows: Array(rows[start..<end]), isLast: end == rows.count, macNote: hasMacNote,
+                                              created: result.date))
         }
     }
 
@@ -216,6 +219,8 @@ struct ReportTitle: View {
             Text(title).font(.title.weight(.semibold))
             Text("Made \(created.formatted(date: .long, time: .shortened)) from the last refresh of \(Plural.count(count, "tracked Blueprint")); nothing was read from Jamf for it.")
                 .font(.callout).foregroundStyle(ReportPDF.secondaryInk)
+            Text("Times in this report are in the time zone of the Mac that made it (\(ThisMacZone.name(at: created))) unless it says otherwise.")
+                .font(.callout).foregroundStyle(ReportPDF.secondaryInk)
         }
     }
 }
@@ -228,6 +233,8 @@ struct ReportDeadlineRows: View {
     /// The last block: the notes under the table.
     var isLast = true
     var macNote = false
+    /// The moment this Mac’s zone is named for (its offset changes with daylight saving time).
+    var created = Date()
 
     static let zoneWidth: CGFloat = 180
     static let countWidth: CGFloat = 44
@@ -242,7 +249,7 @@ struct ReportDeadlineRows: View {
             }
             if isLast {
                 if macNote { Text(DeadlineZones.macNote + ".").font(.callout) }
-                Text("Deadlines reported by the devices are shown in this Mac’s time zone; computed ones in each device’s local time.")
+                Text(ThisMacZone.deadlinesLine(at: created))
                     .font(.caption).foregroundStyle(ReportPDF.secondaryInk)
             }
         }
@@ -321,6 +328,17 @@ struct ReportBlueprintHeader: View {
                 Text("Never refreshed: refresh it to include it in the report.")
                     .foregroundStyle(ReportPDF.secondaryInk)
             }
+        }
+    }
+}
+
+/// The refresh’s warnings, as the dashboard shows them.
+struct ReportProblems: View {
+    let problems: [String]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(problems, id: \.self) { WarningLabel($0).font(.callout) }
         }
     }
 }

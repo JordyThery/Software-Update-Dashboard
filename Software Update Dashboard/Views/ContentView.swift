@@ -290,7 +290,13 @@ struct SidebarView: View {
     private func rows(_ list: [TrackedBlueprint]) -> some View {
                 ForEach(list) { tracked in
                     Label(tracked.blueprintName, systemImage: "square.stack.3d.up")
-                        .badge(model.latestCounts(tracked.id).map { Text($0.counts.percentText) })
+                        .badge(model.latestCounts(tracked.id).map { latest in
+                            // the last refresh wasn’t complete: the share is the last complete one’s; a symbol and its help say so
+                            model.isIncomplete(tracked.id)
+                                ? Text("\(Image(systemName: "exclamationmark.triangle.fill")) \(latest.counts.percentText)")
+                                : Text(latest.counts.percentText)
+                        })
+                        .help(model.incompleteLine(tracked.id) ?? "")
                         .tag(DashboardModel.Selection.blueprint(tracked.id))
                         .contextMenu {
                             Button("Refresh") { Task { await model.refreshAnnouncing(tracked.id) } }

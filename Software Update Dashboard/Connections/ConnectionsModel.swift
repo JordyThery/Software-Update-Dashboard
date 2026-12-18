@@ -414,5 +414,15 @@ final class ConnectionsModel {
 
     func connectionWasDeleted(_ record: AppConnection) {
         if activeID == record.id { activeID = saved.records.first?.id }
+        lastDeleted = DeletedConnection(id: record.id, name: record.connection.name)
     }
+
+    /// A connection deleted in Settings › Connections, so the Connections
+    /// tab can ask whether to delete its data on this Mac too. In memory only.
+    struct DeletedConnection: Equatable, Identifiable {
+        let id: UUID
+        let name: String
+    }
+
+    var lastDeleted: DeletedConnection?
 }

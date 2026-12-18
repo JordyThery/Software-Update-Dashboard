@@ -351,7 +351,10 @@ struct RuleSection: View {
                     HStack {
                         Text("\(started.formatted(date: .abbreviated, time: .shortened)), set by you")
                         Button("Change…") { sheet = .updateStarted(result.tracked.id) }
-                        Button("Remove") { model.setUpdateStarted(nil, for: result.tracked.id) }
+                        Button("Remove") {
+                            model.setUpdateStarted(nil, for: result.tracked.id, undoManager: NSApp.mainWindow?.undoManager,
+                                                   actionName: "Remove Update Start")
+                        }
                     }
                 } else {
                     HStack {
@@ -571,6 +574,9 @@ struct MajorsSection: View {
 /// counts stop comparing marked by number and listed under the chart.
 struct HistoryChart: View {
     let snapshots: [HistoryEntry]
+    /// The printed report: the first and the latest counts as text too, so
+    /// the chart reads without color (on paper in gray, for example).
+    var showsCounts = false
 
     private var marks: [HistoryMark] { HistoryMark.marks(snapshots) }
 
@@ -601,6 +607,20 @@ struct HistoryChart: View {
         let changes = marks.isEmpty ? "" : ", \(Plural.count(marks.count, "marked change"))"
         return "\(span)\(changes). First: \(groups(first)). Latest: \(groups(last))."
     }
+
+    /// The groups at the first and the latest refresh, as the printed report writes them.
+    private var countsLines: [String] {
+        guard let first = snapshots.first, let last = snapshots.last else { return [] }
+        func line(_ title: String, _ entry: HistoryEntry) -> String {
+            "\(title) (\(entry.date.formatted(date: .abbreviated, time: .shortened))): "
+                + ProgressGroup.allCases.map { "\($0.rawValue) \($0.count(in: entry.counts))" }.joined(separator: ", ")
+        }
+        return [line("First", first), line("Latest", last)]
+    }
+
+    /// The chart stacks its groups in the legend’s order, said under it so
+    /// the areas can be told apart without color.
+    static let orderLine = "From the bottom up, the areas are in the legend’s order: On target at the bottom, Not updatable on top."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -643,6 +663,10 @@ struct HistoryChart: View {
                 .frame(height: 180)
                 .accessibilityLabel("History chart")
                 .accessibilityValue(spokenSummary)
+                Text(Self.orderLine).font(.caption).foregroundStyle(.secondary).accessibilityHidden(true)
+                if showsCounts {
+                    ForEach(countsLines, id: \.self) { Text($0).font(.callout) }
+                }
                 if !marks.isEmpty {
                     Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
                         ForEach(Array(marks.enumerated()), id: \.element.id) { index, mark in
@@ -787,7 +811,7 @@ struct DeadlineZonesSection: View {
                 if result.zones.contains(where: { $0.unusual == DeadlineZones.macNote }) {
                     WarningLabel(DeadlineZones.macNote).font(.callout)
                 }
-                Text("Deadlines reported by the devices are shown in this Mac’s time zone; computed ones in each device’s local time.")
+                Text(ThisMacZone.deadlinesLine(at: result.date))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -843,7 +867,9 @@ struct CoverageSection: View {
                 }
             }
             if let coverage = result.coverage {
-                if coverage.notReached.isEmpty {
+                if coverage.members == 0 {
+                    Label("\(coverage.group.name) has no devices.", systemImage: "info.circle")
+                } else if coverage.notReached.isEmpty {
                     Label(coverage.members == 1 ? "The Blueprint reaches the only device of \(coverage.group.name)."
                           : "The Blueprint reaches all \(coverage.members) devices of \(coverage.group.name).", systemImage: "checkmark.circle")
                 } else {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.1 — 2026-12-18
+
+- Devices whose status couldn’t be read show as “Status not read” and no longer raise the share on target. Such a refresh is marked with a warning, and isn’t saved or notified.
+- A refresh that suddenly finds no devices is no longer saved or notified.
+- In Blueprints with several software updates, each device is measured against the update for its own platform and OS version.
+- A device without a contact date in Jamf Pro is no longer called offline.
+- Deleting a connection asks whether to delete its data on this Mac too.
+- Inspect results show when the device was inspected, and a renamed Blueprint takes its new name at the next refresh.
+- Reports and the dashboard name the time zone they use, the history chart is clearer, and Demo Mode has fixes.
+
 ## 0.5.0 — 2026-12-12
 
 - **All Connections:** with two or more connections saved, choose All Connections in the connection picker or the Connection menu to see every organization in one window. The Overview has a section per connection with its summary and Blueprints, and one line across them all; the sidebar lists each connection’s Blueprints under its name. A connection that can’t be read says why in its own section, with Try Again, while the others are read as usual. All Connections lasts until you quit the app.
