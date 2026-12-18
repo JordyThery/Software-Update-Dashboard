@@ -186,7 +186,7 @@ struct MenuBarContent: View {
                         Spacer(minLength: 12)
                         // the last refresh wasn’t complete: the share is the last complete one’s
                         if model.isIncomplete(tracked.id) {
-                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            Image(systemName: "exclamationmark.triangle.fill").symbolRenderingMode(.multicolor)
                                 .help(model.incompleteLine(tracked.id) ?? "")
                                 .accessibilityHidden(true)
                         }

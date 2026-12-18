@@ -22,7 +22,7 @@ struct SettingsView: View {
                 VStack(spacing: 0) {
                     Divider()
                     HStack(spacing: 12) {
-                        Label("Data of removed connections is still on this Mac: \(leftover.what).", systemImage: "externaldrive")
+                        Label("Data left by deleted connections is still on this Mac: \(leftover.what).", systemImage: "externaldrive")
                             .font(.callout)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Delete…") { question = leftover }

@@ -219,7 +219,7 @@ struct PointFiveOneTests {
         #expect(data.orphanHistories == [orphan])
         #expect(data.cacheConnections == [removedConnection])
         #expect(data.orphanRules == [orphan])
-        #expect(data.title == "Delete the data of removed connections on this Mac?")
+        #expect(data.title == "Delete the data left by deleted connections on this Mac?")
 
         await model.deleteLeftover(data)
         #expect(model.leftoverOfRemovedConnections() == nil)

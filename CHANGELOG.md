@@ -2,7 +2,7 @@
 
 ## 0.5.1 — Unreleased
 
-- **Status reports that can’t be read** no longer raise the share on target. Such devices are shown as “Status not read” and left out of the counts and the progress figure. The dashboard, the PDF report and the summary warn about it; the refresh isn’t saved in the history and sends no notifications, and the Overview and the menu bar item keep showing the last complete refresh.
+- **Status reports that can’t be read** no longer raise the share on target. Such devices are shown as “Status not read” and left out of the counts and the progress figure. The dashboard, the PDF report and the summary warn about it; the refresh isn’t saved in the history and sends no notifications, and the Overview, the sidebar and the menu bar item keep showing the last complete refresh, marked with a warning symbol.
 - **A refresh that suddenly finds no devices** is shown with a warning, but isn’t saved in the history and sends no notifications. The first refresh with devices after an empty one doesn’t report every failed device as new.
 - **Blueprints with several software updates:** each device is measured against the update for its own platform (and, where the update names OS versions, its version). A device none of them applies to is “Target unknown”, and the dashboard says when several updates apply to the same devices.
 - **A device without a contact date in Jamf Pro** is no longer called offline; its newest status report counts instead.

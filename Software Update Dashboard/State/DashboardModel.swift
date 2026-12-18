@@ -477,7 +477,7 @@ final class DashboardModel {
             }
             if !cacheConnections.isEmpty {
                 parts.append(connectionName != nil ? "its content caches"
-                             : "the content caches of \(Plural.count(cacheConnections.count, "removed connection"))")
+                             : "the content caches of \(Plural.count(cacheConnections.count, "deleted connection"))")
             }
             if parts.isEmpty, !orphanRules.isEmpty { parts.append("notification settings") }
             return ListFormatter.localizedString(byJoining: parts)
@@ -485,7 +485,7 @@ final class DashboardModel {
 
         /// The question after a connection was deleted.
         var title: String {
-            connectionName.map { "Also delete the data of “\($0)” on this Mac?" } ?? "Delete the data of removed connections on this Mac?"
+            connectionName.map { "Also delete the data of “\($0)” on this Mac?" } ?? "Delete the data left by deleted connections on this Mac?"
         }
 
         var message: String {
@@ -570,7 +570,7 @@ final class DashboardModel {
                 }
             }
         }.value
-        connections.activityLog.recordAction("Deleted data of removed connections on this Mac",
+        connections.activityLog.recordAction("Deleted data left by deleted connections on this Mac",
                                              note: data.connectionName.map { "\($0): \(data.what)" } ?? data.what)
     }
 

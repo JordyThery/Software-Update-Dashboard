@@ -27,7 +27,7 @@ extension StatusCategory {
         case .offline: "wifi.slash"
         case .noReport: "questionmark.circle"
         case .targetUnknown: "scope"
-        case .notRead: "exclamationmark.icloud"
+        case .notRead: "exclamationmark.arrow.circlepath"
         }
     }
 }
