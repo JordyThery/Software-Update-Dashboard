@@ -52,6 +52,14 @@ A read-only Mac app that shows, for the devices a Blueprint is scoped to, whethe
 
 Download the latest build from [Releases](../../releases), unzip, and move **Software Update Dashboard.app** to your Applications folder. The app is signed with a Developer ID and notarized by Apple. Once a day the app asks GitHub whether a newer version exists; turn this off with **Check for updates daily** in **Settings › Updates**, or check now with **Software Update Dashboard › Check for Updates…**. Settings has four tabs: General (Open at login, the menu bar item), Connections, Automation (automatic refresh, keeping the Mac awake) and Updates.
 
+## Getting started
+
+1. In Jamf Account, create an API integration for the environment of your Jamf Pro, with the read permissions under [Permissions](#permissions).
+2. Open **Settings › Connections**, add a connection with **+** and enter the region, environment ID, client ID and client secret. Add the Jamf Pro web address if you want **Open in Jamf Pro** to work, and leave the Jamf Pro server time zone on UTC unless your server uses another one. Click **Test Connection**.
+3. Choose **Blueprint › Track a Blueprint…** and pick a Blueprint that has a software update. The app reads its groups and devices and shows the dashboard; **Blueprint › Refresh** (⌘R) reads again.
+
+To look around first, turn on **Demo Mode** in the empty window or the **Connection** menu.
+
 ## Read only
 
 Software Update Dashboard never changes anything in Jamf. It sends only GET and HEAD requests (and the sign-in), and asks only for read permissions.
