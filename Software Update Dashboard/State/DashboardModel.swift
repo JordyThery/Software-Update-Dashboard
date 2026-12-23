@@ -93,6 +93,9 @@ final class DashboardModel {
     /// The Overview asked for the first reads once: after a switch of
     /// connection the model starts them again itself, once the old results are gone.
     @ObservationIgnored private var firstReadsWanted = false
+    /// The connections held and in view (`followedKey`) that `followConnection`
+    /// has caught up with; nil before it starts.
+    @ObservationIgnored private var followedKeyHandled: String?
     private(set) var errors: [UUID: String] = [:]
     private(set) var inspections: [DeviceKey: InspectResult] = [:]
     private(set) var inspecting: Set<DeviceKey> = []
@@ -171,6 +174,7 @@ final class DashboardModel {
     /// then starts over for those that changed (`connectionChanged`).
     private func followConnection() async {
         var key = followedKey
+        followedKeyHandled = key
         var keys = keysHeld()
         await loadHistory()
         cachesKey = connections.inUseKey
@@ -187,6 +191,7 @@ final class DashboardModel {
                 continue
             }
             key = followedKey
+            followedKeyHandled = key
             let before = keys
             keys = keysHeld()
             connectionChanged(keeping: Set(before.filter { keys[$0.key] == $0.value }.keys))
@@ -957,6 +962,9 @@ final class DashboardModel {
     /// ends it. A Blueprint whose last read was stopped isn’t read again.
     func readFirstTime() {
         firstReadsWanted = true
+        // the connections changed and the switch hasn't been made yet: it starts the first reads itself
+        // once the old results are gone; reads started now would be stopped by it, halfway through
+        if let handled = followedKeyHandled, handled != followedKey { return }
         let key = connections.viewKey
         if let firstReads, firstReads.key == key { return }
         let ids = connectionIDsInView
