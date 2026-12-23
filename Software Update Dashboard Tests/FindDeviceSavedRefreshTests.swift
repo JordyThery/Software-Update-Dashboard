@@ -94,3 +94,11 @@ struct SeedOfTargetTests {
         #expect(HelpContent.categories.paragraphs.contains { $0.contains("A beta build of the target version itself doesn’t count") })
     }
 }
+
+@Suite("No activity explained")
+struct NoActivityTextTests {
+    @Test("The chart’s No activity also covers a device that checks in without a new status report")
+    func noActivityText() {
+        #expect(ProgressGroup.noActivity.explanation.contains("checking in without a new report"))
+    }
+}

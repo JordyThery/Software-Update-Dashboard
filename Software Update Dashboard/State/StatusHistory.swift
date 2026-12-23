@@ -26,7 +26,7 @@ nonisolated enum ProgressGroup: String, CaseIterable, Sendable, Identifiable {
         case .onTarget: "On the target version or newer."
         case .updating: "Waiting, downloading, prepared or installing; also via an intermediate version."
         case .needsAttention: "The update failed, or nothing is pending although the device reported since the update started."
-        case .noActivity: "No report since the update started (switched off or not synced yet)."
+        case .noActivity: "No status report since the update started: switched off, not synced yet, or checking in without a new report."
         case .excluded: "Hardware that can’t run the target, offline devices and devices without update status. Not counted as updatable."
         }
     }
