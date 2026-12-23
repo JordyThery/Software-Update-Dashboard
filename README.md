@@ -46,7 +46,7 @@ A read-only Mac app that shows, for the devices a Blueprint is scoped to, whethe
 ## Requirements
 
 - macOS 15 or later.
-- A Jamf Platform API integration with read permissions only (see [Permissions](#permissions)).
+- A Jamf Pro environment reached through the Jamf Platform API: an API integration in Jamf Account with read permissions only (see [Permissions](#permissions)). Jamf School isn’t supported.
 
 ## Installation
 
