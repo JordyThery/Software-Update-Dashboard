@@ -72,3 +72,13 @@ nonisolated enum ThisMacZone {
         "Deadlines reported by the devices are shown in this Mac’s time zone (\(name(zone, at: date))); computed ones in each device’s local time."
     }
 }
+
+nonisolated extension DeadlineRow {
+    /// The device detail’s line under an earlier step that wasn’t installed
+    /// by its own deadline. Whether that counts is the rules’ choice: once
+    /// the Blueprint asks for a newer version, only its current deadline does.
+    static func missedEarlierStep(countsAsPast: Bool) -> String {
+        countsAsPast ? "Not installed by its deadline: the device counts as past its deadline"
+            : "Not installed by its deadline. Only the Blueprint’s current deadline counts"
+    }
+}

@@ -273,7 +273,7 @@ struct DeviceDetailView: View {
                     if let text = DeadlineZones.text(local: device.earlierStepLocal, reported: device.earlierStepDeadline) {
                         LabeledContent("Its deadline", value: text)
                         if late {
-                            WarningLabel("Not installed by its deadline: the device counts as past its deadline")
+                            WarningLabel(DeadlineRow.missedEarlierStep(countsAsPast: device.pastDeadline == true))
                         } else {
                             Text("Not counted: the Blueprint’s current deadline counts").foregroundStyle(.secondary)
                         }
