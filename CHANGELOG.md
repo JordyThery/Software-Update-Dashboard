@@ -5,6 +5,9 @@
 - Find a Device also finds devices without a target in a saved refresh, for example after the app starts or when searching all connections.
 - After a refresh that found no devices, Find a Device searches the last complete refresh instead.
 - A device running a beta of its target version no longer counts as on target until it installs the release. The history chart marks the first refresh with this change.
+- A server address that includes a username or password is no longer accepted; the activity log never shows that part of an address.
+- The activity log and its bug report hide more passwords, keys and serial numbers.
+- A number in an answer from Jamf Pro or a content cache that is too large to read is treated as missing instead of stopping the app.
 
 ## 0.5.1 — 2026-12-18
 
