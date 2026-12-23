@@ -4,6 +4,7 @@
 
 - Find a Device also finds devices without a target in a saved refresh, for example after the app starts or when searching all connections.
 - After a refresh that found no devices, Find a Device searches the last complete refresh instead.
+- A device running a beta of its target version no longer counts as on target until it installs the release. The history chart marks the first refresh with this change.
 
 ## 0.5.1 — 2026-12-18
 

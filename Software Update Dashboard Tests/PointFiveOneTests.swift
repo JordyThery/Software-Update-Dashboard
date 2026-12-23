@@ -143,7 +143,7 @@ struct PointFiveOneTests {
         // a snapshot never keeps an unmeasured device, and an older one without the category still reads
         let snapshot = HistorySnapshot(date: Sample.now, target: "Version 27.0.1", devices: [onTarget, unread])
         #expect(snapshot.devices.count == 1)
-        #expect(snapshot.rules == HistorySnapshot.currentRules && HistorySnapshot.currentRules == 4)
+        #expect(snapshot.rules == HistorySnapshot.currentRules && HistorySnapshot.currentRules >= 4)
         let decoded = try JSONDecoder().decode(CategoryCounts.self, from: Data(#"{"on-target":3,"failed":1}"#.utf8))
         #expect(decoded.total == 4 && decoded.notRead == 0)
         // a device saved as not read decodes (newer history read by this version)

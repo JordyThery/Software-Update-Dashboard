@@ -23,7 +23,7 @@ nonisolated struct KnownProblem: Sendable, Hashable, Identifiable {
 nonisolated enum HelpContent {
     static let categories = HelpTopic(id: "categories", title: "How Each Category Is Decided", paragraphs: [
         "Every device is measured against its own target, and the first rule that fits decides its category:",
-        "On target: the device runs its target version or a newer one. The newer of the version the device reports and the one in Jamf Pro’s inventory counts, so a device that just installed counts as soon as either shows it.",
+        "On target: the device runs its target version or a newer one. The newer of the version the device reports and the one in Jamf Pro’s inventory counts, so a device that just installed counts as soon as either shows it. A beta build of the target version itself doesn’t count: the device is on target once the release is installed.",
         "No report: Jamf Pro has no software update status for the device, and it was in contact recently.",
         "Unsupported: no release applies to the device’s hardware, or it can’t run the major release its target belongs to.",
         "Offline: the device hasn’t contacted Jamf Pro for more than 30 days. When Jamf Pro has no contact date for a device, its newest status report counts instead; with neither, it isn’t called offline.",

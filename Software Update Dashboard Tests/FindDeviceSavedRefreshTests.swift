@@ -77,3 +77,20 @@ struct FindDeviceSavedRefreshTests {
         return DashboardModel(connections: connections, history: history)
     }
 }
+
+/// A beta build of the target’s own version isn’t on target (JTKit 2.1.0);
+/// the history marks where the rules changed.
+@Suite("Beta build of the target version")
+struct SeedOfTargetTests {
+    @Test("A seed build of the target version isn’t on target; the release build is; the rules number moved")
+    func seedOfTarget() {
+        let seed = Sample.status([("device.operating-system.version", "27.0.1"), ("device.operating-system.build-version", "24A5340c"),
+                                  ("softwareupdate.install-state", "none")])
+        let release = Sample.status([("device.operating-system.version", "27.0.1"), ("device.operating-system.build-version", "24A340"),
+                                     ("softwareupdate.install-state", "none")])
+        #expect(Sample.classify(Sample.iPad("1", os: "27.0.1"), seed).category != .onTarget)
+        #expect(Sample.classify(Sample.iPad("2", os: "27.0.1"), release).category == .onTarget)
+        #expect(HistorySnapshot.currentRules == 5)
+        #expect(HelpContent.categories.paragraphs.contains { $0.contains("A beta build of the target version itself doesn’t count") })
+    }
+}
