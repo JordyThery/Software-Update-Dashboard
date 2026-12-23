@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Find a Device also finds devices without a target in a saved refresh, for example after the app starts or when searching all connections.
+- After a refresh that found no devices, Find a Device searches the last complete refresh instead.
+
 ## 0.5.1 — 2026-12-18
 
 - Devices whose status couldn’t be read show as “Status not read” and no longer raise the share on target. Such a refresh is marked with a warning, and isn’t saved or notified.

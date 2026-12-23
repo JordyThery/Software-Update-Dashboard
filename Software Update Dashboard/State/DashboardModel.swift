@@ -1427,12 +1427,21 @@ final class DashboardModel {
         let several = showsSeveralConnections || savedConnectionCount >= 2
         return trackedBlueprints.map { tracked in
             let name = several ? connectionName(tracked.connectionID) : nil
-            if let result = results[tracked.id] {
-                return DeviceSearch.Source(tracked: tracked, devices: result.devices, date: result.date, connectionName: name)
-            }
-            let last = newestSaved(tracked.id)
-            return DeviceSearch.Source(tracked: tracked, devices: last?.devices ?? [], date: last?.date, connectionName: name)
+            let session = results[tracked.id].map { (devices: $0.devices, date: $0.date) }
+            let found = Self.searched(session: session, standing: standings[tracked.id], saved: newestSaved(tracked.id))
+            return DeviceSearch.Source(tracked: tracked, devices: found.devices, date: found.date, connectionName: name)
         }
+    }
+
+    /// The devices Find a Device searches for one tracked Blueprint: this
+    /// session’s refresh, else the newest saved one with its unmeasured
+    /// devices. A refresh that found no devices where the one before had some
+    /// gives way to the saved one, as on the Overview (`latestCounts`); one
+    /// with unread status reports doesn’t: it holds every device.
+    nonisolated static func searched(session: (devices: [DeviceStatus], date: Date)?, standing: RefreshStanding?,
+                                     saved: HistorySnapshot?) -> (devices: [DeviceStatus], date: Date?) {
+        if let session, standing != .empty || saved == nil { return (session.devices, session.date) }
+        return (saved?.searchableDevices ?? [], saved?.date)
     }
 
     /// The tracked Blueprints of the saved connections the window doesn’t
@@ -1495,7 +1504,8 @@ final class DashboardModel {
         }) { first, _ in first }
         let latest = await Task.detached(priority: .utility) { list.map { history.latest(for: $0.id) } }.value
         return zip(list, latest).map { tracked, last in
-            DeviceSearch.Source(tracked: tracked, devices: last?.devices ?? [], date: last?.date, connectionName: names[tracked.connectionID])
+            DeviceSearch.Source(tracked: tracked, devices: last?.searchableDevices ?? [], date: last?.date,
+                                connectionName: names[tracked.connectionID])
         }
     }
 
