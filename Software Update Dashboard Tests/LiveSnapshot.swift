@@ -178,7 +178,7 @@ struct LiveSnapshot {
         }
 
         let snapshot: [String: Any] = [
-            "snapshot": ["taken": Self.iso(now) as Any, "anonymized": true, "tool": "Software Update Dashboard snapshot (0.3.1)",
+            "snapshot": ["taken": Self.iso(now) as Any, "anonymized": true, "tool": SnapshotTool.label(),
                          "serverTimeZone": record.serverTimeZone, "blueprints": blueprints.count, "devices": deviceCount,
                          "firstPublicPostingsRemembered": saved.firstPostings.count],
             "appleReleases": catalog.releases.map(Self.release),

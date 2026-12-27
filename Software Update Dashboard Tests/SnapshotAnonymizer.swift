@@ -199,3 +199,13 @@ final class SnapshotAnonymizer {
         return result
     }
 }
+
+/// How a snapshot names the tool that made it: with the app’s own version
+/// (the test host’s), so a snapshot says which version’s rules measured it.
+nonisolated enum SnapshotTool {
+    static var appVersion: String? { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
+
+    static func label(version: String? = appVersion) -> String {
+        "Software Update Dashboard snapshot (\(version ?? "unknown version"))"
+    }
+}

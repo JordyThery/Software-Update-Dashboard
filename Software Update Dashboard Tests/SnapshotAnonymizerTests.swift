@@ -10,6 +10,15 @@ import Testing
 struct SnapshotAnonymizerTests {
     static let key = Data((0..<32).map { UInt8($0) })
 
+    @Test("The snapshot’s tool label carries the app’s own version, not a fixed one")
+    func toolLabel() throws {
+        #expect(SnapshotTool.label(version: "0.5.1") == "Software Update Dashboard snapshot (0.5.1)")
+        #expect(SnapshotTool.label(version: nil) == "Software Update Dashboard snapshot (unknown version)")
+        // as the tool runs: hosted by the app, whose version it takes
+        let version = try #require(SnapshotTool.appVersion)
+        #expect(!version.isEmpty && SnapshotTool.label() == "Software Update Dashboard snapshot (\(version))")
+    }
+
     @Test("The same value always gets the same token, with the same key; another key gives another")
     func stable() {
         let one = SnapshotAnonymizer(key: Self.key), two = SnapshotAnonymizer(key: Self.key)
