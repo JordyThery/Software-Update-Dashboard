@@ -245,6 +245,7 @@ struct NotificationTests {
             if stuck.contains("\(number)") {
                 device.category = .inProgress
                 device.diagnosis = "Downloaded, not installed after the deadline"
+                device.pastDeadline = true
             }
             return device
         }

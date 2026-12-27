@@ -43,8 +43,18 @@ nonisolated enum DeviceSearch {
     /// What the device list says when a device Find a Device opened isn’t in
     /// the Blueprint’s refresh any more (it refreshed since, and the device
     /// had left its scope); nil while it is there.
-    static func notShown(name: String, device: String, foundIn: Date?, devices: [DeviceStatus]) -> String? {
+    ///
+    /// `foundNoDevices`: the refresh found no devices where the one before
+    /// had some (`RefreshStanding.empty`). Find a Device then searched the
+    /// last complete refresh, and nothing says the device left the scope:
+    /// the list is empty because the refresh is.
+    static func notShown(name: String, device: String, foundIn: Date?, devices: [DeviceStatus],
+                         foundNoDevices: Bool = false) -> String? {
         guard !devices.contains(where: { $0.id == device }) else { return nil }
+        if foundNoDevices {
+            return "\(name) isn’t shown: the last refresh found no devices. It was in the refresh"
+                + (foundIn.map { " of \(InspectFindings.moment($0))" } ?? " before") + "; refresh again to see it."
+        }
         return "\(name) isn’t in this refresh: it has left the Blueprint’s scope"
             + (foundIn.map { " since the refresh of \(InspectFindings.moment($0))" } ?? "") + "."
     }

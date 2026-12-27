@@ -25,9 +25,13 @@ nonisolated struct RefreshNotice: Hashable, Sendable {
 /// What changed between two refreshes of a tracked Blueprint. Only a change
 /// notifies: never the first refresh, never the same state again.
 nonisolated enum RefreshNotices {
-    /// A downloaded update that didn’t install after its deadline.
+    /// A downloaded update that didn’t install after the deadline that
+    /// counts: the Blueprint’s current one. An earlier step left past its
+    /// own deadline reads “not installed after its deadline” too, but the
+    /// device isn’t past the deadline until the current one has passed.
     static func isStuck(_ device: DeviceStatus) -> Bool {
-        device.diagnosis.range(of: "not installed after", options: .caseInsensitive) != nil
+        device.pastDeadline == true
+            && device.diagnosis.range(of: "not installed after", options: .caseInsensitive) != nil
     }
 
     static func between(previous: [DeviceStatus]?, current: [DeviceStatus], rule: NotificationRule,

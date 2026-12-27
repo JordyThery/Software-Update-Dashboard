@@ -105,11 +105,10 @@ struct NoActivityTextTests {
 
 @Suite("A missed earlier-step deadline")
 struct MissedEarlierStepTextTests {
-    @Test("The device detail says the earlier deadline was missed, and whether it counts")
+    @Test("The device detail says the earlier deadline was missed, and that only the current deadline counts")
     func missedText() {
-        #expect(DeadlineRow.missedEarlierStep(countsAsPast: true).contains("counts as past its deadline"))
-        let notCounted = DeadlineRow.missedEarlierStep(countsAsPast: false)
-        #expect(notCounted.hasPrefix("Not installed by its deadline") && notCounted.contains("current deadline counts"))
-        #expect(!notCounted.contains("counts as past"))
+        let line = DeadlineRow.missedEarlierStep
+        #expect(line.hasPrefix("Not installed by its deadline") && line.contains("current deadline counts"))
+        #expect(!line.contains("counts as past"))
     }
 }

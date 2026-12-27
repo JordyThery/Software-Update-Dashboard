@@ -49,7 +49,7 @@ nonisolated enum HelpContent {
     static let earlierStep = HelpTopic(id: "earlier-step", title: "An Earlier Step of the Blueprint", paragraphs: [
         "When Apple posts a newer version while devices are still installing the version the Blueprint asked for before, the device first installs that earlier version: an earlier step of the Blueprint. Its target is the newer version, with the Blueprint’s current deadline. The step is shown in the device detail and isn’t counted against the device.",
         "Jamf’s status reports don’t name the declaration that sent a pending version, so the app recognizes an earlier step by its deadline: the deadline this Blueprint gives that version, or the newer version’s own deadline when Jamf already sent it. A Mac writes its deadline in UTC, so for a Mac the deadline has to be, to the minute, one the Blueprint’s own devices reported for that version while the app was refreshing it; otherwise the Mac’s pending version is shown as another pending version.",
-        "Once the step isn’t installing and its own deadline has passed by more than 4 hours, the device counts as past its deadline, also when the step failed.",
+        "A device never counts as past the deadline of an earlier step. Once the Blueprint asks for a newer version, only that version’s deadline counts, for every device. When a device didn’t install the earlier step by its own deadline, the device detail says so, with the step’s version and deadline.",
     ])
 
     static let readiness = HelpTopic(id: "readiness", title: "Readiness", paragraphs: [

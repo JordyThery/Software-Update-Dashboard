@@ -20,7 +20,10 @@ nonisolated struct DeadlineRow: Hashable, Identifiable {
     var title: String { target.map { "\(label), target \($0)" } ?? label }
 }
 
-/// JTKit’s deadline zones (`DeadlineZones.zones`) as rows: JTKit names the
+/// JTKit’s deadline zones (`DeadlineZones.zones`) as rows. Every device is
+/// listed at the deadline that counts, its current target’s: a device with an
+/// earlier step, also a late one, never has a row at the step’s deadline
+/// (JTKit 2.3.0). JTKit names the
 /// target only on rows without a time zone, so a Blueprint with several
 /// targets showed rows of a named zone that looked the same. Here every row
 /// names its target when there is more than one, and rows that read the same
@@ -75,10 +78,7 @@ nonisolated enum ThisMacZone {
 
 nonisolated extension DeadlineRow {
     /// The device detail’s line under an earlier step that wasn’t installed
-    /// by its own deadline. Whether that counts is the rules’ choice: once
-    /// the Blueprint asks for a newer version, only its current deadline does.
-    static func missedEarlierStep(countsAsPast: Bool) -> String {
-        countsAsPast ? "Not installed by its deadline: the device counts as past its deadline"
-            : "Not installed by its deadline. Only the Blueprint’s current deadline counts"
-    }
+    /// by its own deadline. It never counts: once the Blueprint asks for a
+    /// newer version, only its current deadline does (JTKit 2.3.0).
+    static let missedEarlierStep = "Not installed by its deadline. Only the Blueprint’s current deadline counts"
 }
