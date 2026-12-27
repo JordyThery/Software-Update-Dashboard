@@ -665,8 +665,10 @@ final class DashboardModel {
     /// Blueprints’ latest counts, added up (`ConnectionSummary`).
     func summary(of connectionID: UUID) -> ConnectionSummary {
         ConnectionSummary(trackedBlueprints(of: connectionID).map { tracked in
-            ConnectionSummary.Part(counts: latestCounts(tracked.id)?.counts, date: latestCounts(tracked.id)?.date,
-                                   pastDeadline: results[tracked.id]?.pastDeadline ?? 0,
+            let latest = latestCounts(tracked.id)
+            // the past-deadline number of the same refresh as the counts
+            return ConnectionSummary.Part(counts: latest?.counts, date: latest?.date,
+                                   pastDeadline: latest?.pastDeadline ?? 0,
                                    failed: errors[tracked.id].map { $0 != Self.stopped } ?? false)
         })
     }
@@ -683,12 +685,37 @@ final class DashboardModel {
     /// the newest saved one: the Overview, the sidebar and the menu bar item
     /// never show a share made from part of the devices (`isIncomplete`
     /// says so next to it). Its own dashboard shows it, with its warning.
-    func latestCounts(_ id: UUID) -> (counts: CategoryCounts, date: Date, rule: String?)? {
-        if let result = results[id] {
-            if isIncomplete(id), let saved = snapshots(id).last { return (saved.counts, saved.date, saved.target) }
-            return (result.counts, result.date, result.rule)
+    ///
+    /// `pastDeadline` is of that same refresh, never of another one: nil
+    /// when the saved refresh’s devices aren’t in memory.
+    func latestCounts(_ id: UUID) -> LatestCounts? {
+        Self.latest(session: results[id].map { (counts: $0.counts, date: $0.date, rule: $0.rule, pastDeadline: $0.pastDeadline) },
+                    incomplete: isIncomplete(id), saved: snapshots(id).last, newestSaved: newestSaved(id))
+    }
+
+    /// A refresh’s counts as the Overview, the sidebar and the menu bar item show them.
+    typealias LatestCounts = (counts: CategoryCounts, date: Date, rule: String?, pastDeadline: Int?)
+
+    /// `latestCounts`, from its parts: this session’s refresh, whether it is
+    /// incomplete, the newest entry of the history, and the newest saved
+    /// refresh with its devices. Every value comes from one refresh: an
+    /// incomplete refresh never lends its past-deadline number to the saved
+    /// refresh’s counts.
+    nonisolated static func latest(session: LatestCounts?, incomplete: Bool, saved: HistoryEntry?,
+                                   newestSaved: HistorySnapshot?) -> LatestCounts? {
+        func fromSaved(_ entry: HistoryEntry) -> LatestCounts {
+            // the saved refresh’s own devices, when the one in memory is that refresh
+            // (a date read back from its file is rounded to the millisecond)
+            let past = newestSaved.flatMap { newest in
+                abs(newest.date.timeIntervalSince(entry.date)) < 1 ? newest.devices.filter { $0.pastDeadline == true }.count : nil
+            }
+            return (entry.counts, entry.date, entry.target, past)
         }
-        return snapshots(id).last.map { ($0.counts, $0.date, $0.target) }
+        if let session {
+            if incomplete, let saved { return fromSaved(saved) }
+            return session
+        }
+        return saved.map(fromSaved)
     }
 
     /// The latest refresh of this session isn’t complete: shown, not saved, not notified from.

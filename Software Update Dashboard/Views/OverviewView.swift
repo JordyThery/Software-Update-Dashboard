@@ -207,8 +207,9 @@ struct BlueprintCard: View {
                         .tint(.green)
                         VStack(alignment: .leading, spacing: 4) {
                             Text("\(latest.counts[.onTarget]) of \(latest.counts.updatable) updatable on target")
-                            if let result = model.results[tracked.id], result.pastDeadline > 0 {
-                                Text("\(result.pastDeadline) past the deadline").foregroundStyle(.secondary)
+                            // of the same refresh as the counts beside it
+                            if let pastDeadline = latest.pastDeadline, pastDeadline > 0 {
+                                Text("\(pastDeadline) past the deadline").foregroundStyle(.secondary)
                             }
                             // “Read now”, “Read 2 hours ago”: when Jamf was last read
                             Text("Read \(latest.date.formatted(.relative(presentation: .named)))")
