@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+- Once a Blueprint asks for a newer version, no device counts as past the deadline of the earlier one: only the current deadline counts. The device detail still says which earlier deadline a device missed, Deadline per Time Zone lists every device at its current deadline, and the “newly stuck” notification follows the same rule.
+- A Mac is pointed out as installing for too long after 16 hours instead of 4, because a Mac that installs at night often reports the new version only the next day. iPhones and iPads keep 4 hours.
+- A device that contacts Jamf but hasn’t sent a status report since the update started now says so, instead of “switched off or not synced yet”.
+- Two clearer diagnoses: “No update offered (check deferrals and compatibility)” for a device that reports “No software updates found”, and “Update failed (the device gave no details)”.
+- An old pending version is no longer taken as a device’s target when the device only rewrote its deadline later.
+- After a refresh that found no devices, a device opened from Find a Device no longer says that it left the Blueprint’s scope.
+- The Overview’s “past the deadline” number always comes from the same refresh as the counts next to it.
 - Find a Device also finds devices without a target in a saved refresh, for example after the app starts or when searching all connections.
 - After a refresh that found no devices, Find a Device searches the last complete refresh instead.
 - Choosing All Connections while Blueprints are still being read for the first time no longer leaves a Blueprint stopped and unread.
 - A device running a beta of its target version no longer counts as on target until it installs the release. The history chart marks the first refresh with this change.
-- A server address that includes a username or password is no longer accepted; the activity log never shows that part of an address.
 - The activity log and its bug report hide more passwords, keys and serial numbers.
 - A number in an answer from Jamf Pro or a content cache that is too large to read is treated as missing instead of stopping the app.
 
