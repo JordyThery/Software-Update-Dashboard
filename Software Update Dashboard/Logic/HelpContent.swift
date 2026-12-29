@@ -23,7 +23,7 @@ nonisolated struct KnownProblem: Sendable, Hashable, Identifiable {
 nonisolated enum HelpContent {
     static let categories = HelpTopic(id: "categories", title: "How Each Category Is Decided", paragraphs: [
         "Every device is measured against its own target, and the first rule that fits decides its category:",
-        "On target: the device runs its target version or a newer one. The newer of the version the device reports and the one in Jamf Pro’s inventory counts, so a device that just installed counts as soon as either shows it.",
+        "On target: the device runs its target version or a newer one. The newer of the version the device reports and the one in Jamf Pro’s inventory counts, so a device that just installed counts as soon as either shows it. A beta build of the target version itself doesn’t count: the device is on target once the release is installed.",
         "No report: Jamf Pro has no software update status for the device, and it was in contact recently.",
         "Unsupported: no release applies to the device’s hardware, or it can’t run the major release its target belongs to.",
         "Offline: the device hasn’t contacted Jamf Pro for more than 30 days. When Jamf Pro has no contact date for a device, its newest status report counts instead; with neither, it isn’t called offline.",
@@ -39,7 +39,7 @@ nonisolated enum HelpContent {
     static let targets = HelpTopic(id: "targets", title: "Where the Target and the Deadline Come From", paragraphs: [
         "A Blueprint that names a version: that version is the target, by the deadline the Blueprint sets, in each device’s own local time.",
         "Latest: the newest release Apple offers publicly that the device’s model can run, from the day Apple posts it. Minor updates: the newest public release of the device’s own major release. The deadline is Apple’s public posting date plus the Blueprint’s days, at the Blueprint’s time of day, in the device’s local time. When Apple later changes the posting date of a release that was already public, the deadline stays the one Jamf sent, as the Blueprint’s devices report it. The app remembers that deadline per Blueprint, so it keeps counting after those devices have installed, as long as the version is the rule’s target.",
-        "What Jamf sent comes first: when a device reports a pending version from a declaration, after the update started, that version is its target, with the deadline the device reports. When it differs from the Blueprint’s rule, the device detail shows both.",
+        "What Jamf sent comes first: when a device reports the rule’s version or a newer one pending from a declaration, after the update started, that version is its target, with the deadline the device reports. When it differs from the Blueprint’s rule, the device detail shows both. A pending version older than the one the Blueprint asks for is never the target: the Blueprint’s version and deadline count. For a Blueprint set to Latest or Minor updates, the device detail shows the older version with its own deadline.",
         "A Mac that misses its deadline picks a new time to try again. When it reports a time after the Blueprint’s deadline has passed, that is its next install attempt: the Blueprint’s deadline still counts, so the Mac stays past it, and the device detail shows the time as Next install attempt.",
         "A deadline a device reports is a moment, shown in this Mac’s time. A deadline worked out from the rule is the device’s local time. Macs have no time zone in Jamf Pro, so their computed deadline is each Mac’s own local time. Whether a Mac is past that deadline is judged in the time zone of the Mac running this app, so for a Mac in another time zone it can be a few hours off.",
         "A Blueprint with several software updates: each device is measured against the one for its own platform, and where the updates’ conditions compare OS versions, the one for its version. A device none of them applies to is Target unknown. When several still apply to the same devices, the dashboard says so, and each device is measured against the first.",
@@ -48,8 +48,8 @@ nonisolated enum HelpContent {
 
     static let earlierStep = HelpTopic(id: "earlier-step", title: "An Earlier Step of the Blueprint", paragraphs: [
         "When Apple posts a newer version while devices are still installing the version the Blueprint asked for before, the device first installs that earlier version: an earlier step of the Blueprint. Its target is the newer version, with the Blueprint’s current deadline. The step is shown in the device detail and isn’t counted against the device.",
-        "Jamf’s status reports don’t name the declaration that sent a pending version, so the app recognizes an earlier step by its deadline: the deadline this Blueprint gives that version, or the newer version’s own deadline when Jamf already sent it. A Mac writes its deadline in UTC, so for a Mac the deadline has to be, to the minute, one the Blueprint’s own devices reported for that version while the app was refreshing it; otherwise the Mac’s pending version is shown as another pending version.",
-        "Once the step isn’t installing and its own deadline has passed by more than 4 hours, the device counts as past its deadline, also when the step failed.",
+        "Jamf’s status reports don’t name the declaration that sent a pending version, so the app recognizes an earlier step by its deadline: the deadline this Blueprint gives that version, or the newer version’s own deadline when Jamf already sent it. A Mac writes its deadline in UTC, so for a Mac the deadline has to be, to the minute, one the Blueprint’s own devices reported for that version while the app was refreshing it; otherwise the device detail shows it as Older version pending, because it may come from another Blueprint.",
+        "A device never counts as past the deadline of an earlier step or another older version. Once the Blueprint asks for a newer version, only that version’s deadline counts, for every device. When a device didn’t install the older version by its own deadline, the device detail says so, with that version and deadline.",
     ])
 
     static let readiness = HelpTopic(id: "readiness", title: "Readiness", paragraphs: [
@@ -149,7 +149,7 @@ nonisolated enum HelpContent {
             if detail.range(of: "[Bb]ootstrap ?[Tt]oken", options: .regularExpression) != nil { "bootstrap-token" }
             else if detail.range(of: "Passcode|Keybag", options: .regularExpression) != nil { "passcode" }
             else if detail.range(of: "[Bb]attery", options: .regularExpression) != nil { "battery" }
-            else if detail.range(of: "[Dd]isk ?[Ss]pace|free space|[Ss]torage", options: .regularExpression) != nil { "storage" }
+            else if detail.range(of: "[Dd]isk ?[Ss]pace|[Ll]ow space|free space|[Ss]torage", options: .regularExpression) != nil { "storage" }
             // an update asset Apple no longer has isn’t its servers being unreachable
             else if detail.contains("AssetReloadNotFound") { nil }
             else if likely, cause == "Update error", detail.range(of: connectionFailure, options: .regularExpression) != nil { "network-hosts" }

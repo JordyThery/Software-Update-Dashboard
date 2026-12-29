@@ -30,3 +30,10 @@ DerivedData/
 *.mobileprovision
 *.provisionprofile
 hig-review/
+
+# Keys, test results and root images (never committed)
+*.pem
+.env
+*.xcresult
+*.profraw
+/*.png

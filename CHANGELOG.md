@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.5.2 — 2026-12-29
+
+- Once a Blueprint asks for a newer version, no device counts as past the deadline of the earlier one: only the current deadline counts. The device detail still says which earlier deadline a device missed, Deadline per Time Zone lists every device at its current deadline, and the “newly stuck” notification follows the same rule.
+- A device that still has an older version pending is always measured against the version its Blueprint asks for now, also when the app can’t tell which Blueprint sent the older one. The device detail shows it as “Older version pending”, with its own deadline.
+- A Mac is pointed out as installing for too long after 16 hours instead of 4, because a Mac that installs at night often reports the new version only the next day. iPhones and iPads keep 4 hours.
+- A device that contacts Jamf but hasn’t sent a status report since the update started now says so, instead of “switched off or not synced yet”.
+- Clearer diagnoses: “No update offered (check deferrals and compatibility)” for a device that reports “No software updates found”, “Update failed: the device has too little free space”, and “Update failed (the device gave no details)”.
+- An old pending version is no longer taken as a device’s target when the device only rewrote its deadline later.
+- After a refresh that found no devices, a device opened from Find a Device no longer says that it left the Blueprint’s scope.
+- The Overview’s “past the deadline” number always comes from the same refresh as the counts next to it.
+- Find a Device also finds devices without a target in a saved refresh, for example after the app starts or when searching all connections.
+- After a refresh that found no devices, Find a Device searches the last complete refresh instead.
+- Choosing All Connections while Blueprints are still being read for the first time no longer leaves a Blueprint stopped and unread.
+- A device running a beta of its target version no longer counts as on target until it installs the release. The history chart marks the first refresh with this change.
+- The activity log and its bug report hide more passwords, keys and serial numbers.
+- A number in an answer from Jamf Pro or a content cache that is too large to read is treated as missing instead of stopping the app.
+
 ## 0.5.1 — 2026-12-18
 
 - Devices whose status couldn’t be read show as “Status not read” and no longer raise the share on target. Such a refresh is marked with a warning, and isn’t saved or notified.

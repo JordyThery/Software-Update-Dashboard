@@ -122,7 +122,7 @@ struct DeviceListView: View {
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                // a device Find a Device opened that has left the scope since
+                // a device Find a Device opened that isn’t in this refresh
                 if let text = notShownText {
                     HStack {
                         Label(text, systemImage: "info.circle")
@@ -175,7 +175,10 @@ struct DeviceListView: View {
 
     /// Why the device Find a Device opened isn’t in this refresh; nil while it is.
     private var notShownText: String? {
-        requested.flatMap { DeviceSearch.notShown(name: $0.name, device: $0.device, foundIn: $0.foundIn, devices: result.devices) }
+        requested.flatMap {
+            DeviceSearch.notShown(name: $0.name, device: $0.device, foundIn: $0.foundIn, devices: result.devices,
+                                  foundNoDevices: model.standings[result.tracked.id] == .empty)
+        }
     }
 
     /// The selection, without devices that aren’t in this refresh.
@@ -273,7 +276,21 @@ struct DeviceDetailView: View {
                     if let text = DeadlineZones.text(local: device.earlierStepLocal, reported: device.earlierStepDeadline) {
                         LabeledContent("Its deadline", value: text)
                         if late {
-                            WarningLabel("Not installed by its deadline: the device counts as past its deadline")
+                            WarningLabel(DeadlineRow.missedEarlierStep)
+                        } else {
+                            Text("Not counted: the Blueprint’s current deadline counts").foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                // an older version pending from a declaration that isn’t known: shown, not counted,
+                // and never said to be this Blueprint’s
+                if let older = device.olderPending {
+                    LabeledContent("Older version pending", value: older.version)
+                    Text(DeadlineRow.olderVersionSource).foregroundStyle(.secondary)
+                    if let text = DeadlineZones.text(local: older.deadlineLocal, reported: older.deadline) {
+                        LabeledContent("Its deadline", value: text)
+                        if older.lapsed {
+                            WarningLabel(DeadlineRow.missedEarlierStep)
                         } else {
                             Text("Not counted: the Blueprint’s current deadline counts").foregroundStyle(.secondary)
                         }

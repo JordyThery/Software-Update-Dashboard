@@ -15,7 +15,7 @@ struct LateStepAndEdgeCaseTests {
 
     // MARK: Earlier steps
 
-    @Test("Downloaded 26.7.2, its deadline long passed, then Apple posts 26.7.3: the target stays 26.7.3, past the step’s deadline")
+    @Test("Downloaded 26.7.2, its deadline long passed, then Apple posts 26.7.3: the target stays 26.7.3, and only its deadline counts")
     func lateEarlierStep() {
         let status = Self.prepared()
         let target = Step.target(status, now: "2026-11-11T09:00:00")
@@ -23,22 +23,24 @@ struct LateStepAndEdgeCaseTests {
         #expect(!target.fromDevice && target.earlierStepVersion == "26.7.2" && target.earlierStepLapsed)
         let device = Sample.classify(Step.member, status, target: target, now: "2026-11-11T09:00:00")
         #expect(device.targetVersion == "26.7.3")
-        #expect(device.pastDeadline == true)
+        // 26.7.3 is due 23 Nov: not past the deadline, whatever the step's own deadline
+        #expect(device.pastDeadline == false && device.earlierStepLapsed == true)
         #expect(device.diagnosis == "26.7.2 downloaded but not installed after its deadline")
         #expect(device.needsAttention)
-        // Inspect: stuck, not an earlier step under way
+        // Inspect: the step missed its deadline, not an earlier step under way, and not stuck after the deadline
         let inspected = InspectFindings.evaluate(
             InspectInput(member: Step.member, status: status, device: device, platformDeviceID: "P-1", reports: []),
             context: InspectContext(blueprintID: "6a2f0000-1111-4000-8000-00000000c0de", target: nil, since: nil,
                                     now: Sample.date("2026-11-11T09:00:00"), serverTimeZone: Sample.utc))
-        #expect(inspected.findings.contains { $0.cause == "Update stuck" })
+        #expect(!inspected.findings.contains { $0.cause == "Update stuck" })
         #expect(inspected.findings.contains { $0.cause == "Earlier step past its deadline" })
         #expect(!inspected.findings.contains { $0.cause == "Earlier step of this Blueprint" })
-        // By Major Release shows the current target; Deadline per Time Zone the step it is late for, with that step's deadline
+        // By Major Release and Deadline per Time Zone both show the current target and its deadline
         #expect(MajorRow.rows([device]).first?.targets == ["26.7.3"])
+        #expect(MajorRow.rows([device]).first?.pastDeadline == 0)
         let zones = DeadlineZones.zones(devices: [device])
-        #expect(zones.map(\.target) == ["26.7.2, earlier step"])
-        #expect(zones.first?.deadline == device.earlierStepDeadline)
+        #expect(zones.map(\.target) == ["26.7.3"])
+        #expect(zones.first?.deadline != device.earlierStepDeadline)
     }
 
     @Test("An offline Mac with a two-month-old report: no September target or deadline anywhere")

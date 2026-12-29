@@ -20,7 +20,10 @@ nonisolated struct DeadlineRow: Hashable, Identifiable {
     var title: String { target.map { "\(label), target \($0)" } ?? label }
 }
 
-/// JTKit’s deadline zones (`DeadlineZones.zones`) as rows: JTKit names the
+/// JTKit’s deadline zones (`DeadlineZones.zones`) as rows. Every device is
+/// listed at the deadline that counts, its current target’s: a device with an
+/// earlier step, also a late one, never has a row at the step’s deadline
+/// (JTKit 2.3.0). JTKit names the
 /// target only on rows without a time zone, so a Blueprint with several
 /// targets showed rows of a named zone that looked the same. Here every row
 /// names its target when there is more than one, and rows that read the same
@@ -71,4 +74,15 @@ nonisolated enum ThisMacZone {
     static func deadlinesLine(_ zone: TimeZone = .current, at date: Date = Date()) -> String {
         "Deadlines reported by the devices are shown in this Mac’s time zone (\(name(zone, at: date))); computed ones in each device’s local time."
     }
+}
+
+nonisolated extension DeadlineRow {
+    /// The device detail’s line under an older pending version that isn’t
+    /// recognized as this Blueprint’s earlier step (JTKit 2.3.1).
+    static let olderVersionSource = "Jamf doesn’t report which declaration sent it, so it may not come from this Blueprint"
+
+    /// The device detail’s line under an earlier step, or another older
+    /// version, that wasn’t installed by its own deadline. It never counts: once the Blueprint asks for a
+    /// newer version, only its current deadline does (JTKit 2.3.0).
+    static let missedEarlierStep = "Not installed by its deadline. Only the Blueprint’s current deadline counts"
 }

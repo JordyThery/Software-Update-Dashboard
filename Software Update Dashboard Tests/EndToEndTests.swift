@@ -43,7 +43,8 @@ struct EndToEndTests {
             ("Field iPad 07", .noReport, "No update status available"),
             ("Field iPad 08", .offline, "Offline: no contact for more than 30 days"),
             ("Field iPad 09", .unsupported, "Hardware can’t run iPadOS 27 (stays on its last supported version)"),
-            ("Field iPad 10", .noActivity, "No report since the update started (switched off or not synced yet)"),
+            // the demo iPad contacts Jamf, but its last status report is from before the update started
+            ("Field iPad 10", .noActivity, "Checks in, but hasn’t sent a status report since the update started"),
             ("Field iPad 11", .notStarted, "Online, update not started (no error)"),
             // the demo device reported installing days ago and checks in since
             ("Field iPad 12", .inProgress, "Installing 27.1 for more than 4 hours; the device checks in but hasn’t reported a new status"),
@@ -93,12 +94,11 @@ struct EndToEndTests {
         let failed = try #require(byName["Studio Mac 10"])
         #expect(failed.category == .failed && failed.earlierStepVersion == "27.0.2")
         #expect(failed.earlierStepLapsed == true && failed.pastDeadline == true)
-        // the dashboard's number and Deadline per Time Zone agree: a step row holds only devices counted as past
-        let stepRows = result.zones.filter { $0.target?.hasSuffix("earlier step") == true }
-        #expect(stepRows.map(\.deviceCount).reduce(0, +) <= result.pastDeadline)
-        #expect(stepRows.contains { $0.target == "27.0.2, earlier step" })
-        let listedAtStep = DeadlineZones.zones(devices: result.devices.filter { $0.earlierStepLapsed == true }, now: Date())
-        #expect(listedAtStep.allSatisfy { $0.target?.hasSuffix("earlier step") == true })
+        // (past the deadline because 27.1's own deadline has passed, not because of the step)
+        // Deadline per Time Zone lists every device at its current target's deadline: no row for the earlier step
+        #expect(!result.zones.contains { $0.target?.hasSuffix("earlier step") == true })
+        let lateStep = DeadlineZones.zones(devices: result.devices.filter { $0.earlierStepLapsed == true }, now: Date())
+        #expect(!lateStep.isEmpty && lateStep.allSatisfy { $0.target?.contains("earlier step") != true })
         // 27.1 came out 12 days ago, 7 days' delay: its deadline has passed for the Macs not on it
         #expect(byName["Studio Mac 02"]?.pastDeadline == true)
         #expect(byName["Studio Mac 01"]?.pastDeadline == false)
