@@ -282,6 +282,20 @@ struct DeviceDetailView: View {
                         }
                     }
                 }
+                // an older version pending from a declaration that isn’t known: shown, not counted,
+                // and never said to be this Blueprint’s
+                if let older = device.olderPending {
+                    LabeledContent("Older version pending", value: older.version)
+                    Text(DeadlineRow.olderVersionSource).foregroundStyle(.secondary)
+                    if let text = DeadlineZones.text(local: older.deadlineLocal, reported: older.deadline) {
+                        LabeledContent("Its deadline", value: text)
+                        if older.lapsed {
+                            WarningLabel(DeadlineRow.missedEarlierStep)
+                        } else {
+                            Text("Not counted: the Blueprint’s current deadline counts").foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 // the target pending with this Blueprint’s earlier step’s deadline: shown, not counted
                 if let step = device.carriedStepVersion,
                    let text = DeadlineZones.text(local: device.carriedDeadlineLocal, reported: device.carriedDeadline) {

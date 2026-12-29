@@ -50,7 +50,7 @@ struct CurrentDeadlineInTheAppTests {
     @Test("Help’s earlier-step topic says that only the current deadline counts")
     func help() {
         let text = HelpContent.earlierStep.paragraphs.joined(separator: " ")
-        #expect(text.contains("never counts as past the deadline of an earlier step"))
+        #expect(text.contains("never counts as past the deadline of an earlier step or another older version"))
         #expect(text.contains("only that version’s deadline counts"))
         #expect(!text.contains("4 hours") && !text.contains("counts as past its deadline"))
     }

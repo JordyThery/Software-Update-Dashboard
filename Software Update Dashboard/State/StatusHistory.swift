@@ -66,7 +66,8 @@ nonisolated struct HistorySnapshot: Sendable, Hashable, Codable, Identifiable {
     /// 3 (0.1.1): this Blueprint’s earlier step, and the newer of the reported and inventory versions.
     /// 4 (0.5.1): the update step picked per device, a status that couldn’t be read isn’t measured,
     /// and a device without a contact date isn’t offline.
-    /// 5 (next, JTKit 2.1.0): a beta build of the target’s own version isn’t on target.
+    /// 5 (0.5.2): a beta build of the target’s own version isn’t on target (JTKit 2.1.0), and a pending
+    /// version older than the Blueprint’s is never the target (JTKit 2.3.1).
     static let currentRules = 5
 
     var id: Date { date }

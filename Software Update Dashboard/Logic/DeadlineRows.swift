@@ -77,8 +77,12 @@ nonisolated enum ThisMacZone {
 }
 
 nonisolated extension DeadlineRow {
-    /// The device detail’s line under an earlier step that wasn’t installed
-    /// by its own deadline. It never counts: once the Blueprint asks for a
+    /// The device detail’s line under an older pending version that isn’t
+    /// recognized as this Blueprint’s earlier step (JTKit 2.3.1).
+    static let olderVersionSource = "Jamf doesn’t report which declaration sent it, so it may not come from this Blueprint"
+
+    /// The device detail’s line under an earlier step, or another older
+    /// version, that wasn’t installed by its own deadline. It never counts: once the Blueprint asks for a
     /// newer version, only its current deadline does (JTKit 2.3.0).
     static let missedEarlierStep = "Not installed by its deadline. Only the Blueprint’s current deadline counts"
 }

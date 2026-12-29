@@ -37,7 +37,7 @@ How each category, target, deadline and health is decided: **Help › Software U
 
 ## Time zones
 
-A deadline worked out from the Blueprint’s rule is in each device’s local time, and unusual time zones are pointed out. Jamf Pro has no time zone for Macs, so whether a Mac is past its computed deadline is judged in the time zone of the Mac running the app, which the dashboard, the PDF report and the summary name; for a Mac in another time zone it can be a few hours off. Deadlines the devices report are shown in that time zone too. A downloaded update counts as stuck 4 hours after its deadline, and an install as long after 4 hours.
+A deadline worked out from the Blueprint’s rule is in each device’s local time, and unusual time zones are pointed out. Jamf Pro has no time zone for Macs, so whether a Mac is past its computed deadline is judged in the time zone of the Mac running the app, which the dashboard, the PDF report and the summary name; for a Mac in another time zone it can be a few hours off. Deadlines the devices report are shown in that time zone too. A downloaded update counts as stuck 4 hours after its deadline, and an install as long after 16 hours on a Mac and 4 hours on an iPhone or iPad. Only the deadline of the version the Blueprint asks for now counts.
 
 Status times are read in the connection’s Jamf Pro server time zone, set in **Settings › Connections** (Jamf Cloud normally uses UTC). When a refresh finds that setting looks wrong, the Blueprint’s dashboard and Settings › Connections say so.
 
