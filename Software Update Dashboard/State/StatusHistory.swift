@@ -26,7 +26,7 @@ nonisolated enum ProgressGroup: String, CaseIterable, Sendable, Identifiable {
         case .onTarget: "On the target version or newer."
         case .updating: "Waiting, downloading, prepared or installing; also via an intermediate version."
         case .needsAttention: "The update failed, or nothing is pending although the device reported since the update started."
-        case .noActivity: "No report since the update started (switched off or not synced yet)."
+        case .noActivity: "No status report since the update started: switched off, not synced yet, or checking in without a new report."
         case .excluded: "Hardware that can’t run the target, offline devices and devices without update status. Not counted as updatable."
         }
     }
@@ -49,6 +49,11 @@ nonisolated struct HistorySnapshot: Sendable, Hashable, Codable, Identifiable {
     /// The measured devices: those whose target was unknown or whose status
     /// couldn’t be read aren’t kept.
     var devices: [DeviceStatus]
+    /// The devices that weren’t measured (Target unknown), kept apart so
+    /// Find a Device finds them in a saved refresh; never in a count, the
+    /// chart or a comparison. Nil when there were none, and in entries
+    /// saved before they were kept.
+    var unmeasured: [DeviceStatus]?
     /// The Blueprint’s scope at the time, as Jamf Pro groups (nil in entries
     /// saved before the scope was kept).
     var scope: [GroupReference]?
@@ -61,7 +66,9 @@ nonisolated struct HistorySnapshot: Sendable, Hashable, Codable, Identifiable {
     /// 3 (0.1.1): this Blueprint’s earlier step, and the newer of the reported and inventory versions.
     /// 4 (0.5.1): the update step picked per device, a status that couldn’t be read isn’t measured,
     /// and a device without a contact date isn’t offline.
-    static let currentRules = 4
+    /// 5 (0.5.2): a beta build of the target’s own version isn’t on target (JTKit 2.1.0), and a pending
+    /// version older than the Blueprint’s is never the target (JTKit 2.3.1).
+    static let currentRules = 5
 
     var id: Date { date }
 
@@ -72,9 +79,14 @@ nonisolated struct HistorySnapshot: Sendable, Hashable, Codable, Identifiable {
         self.ruleKey = ruleKey
         self.rules = rules
         self.devices = devices.filter(\.category.isMeasured)
+        let unmeasured = devices.filter { !$0.category.isMeasured }
+        self.unmeasured = unmeasured.isEmpty ? nil : unmeasured
         self.scope = scope
         counts = CategoryCounts(self.devices)
     }
+
+    /// Every device of this refresh, measured or not: what Find a Device searches.
+    var searchableDevices: [DeviceStatus] { devices + (unmeasured ?? []) }
 
     /// Whether this refresh measured against the given rule: by its values
     /// when both have them, else by its text.

@@ -93,6 +93,9 @@ final class DashboardModel {
     /// The Overview asked for the first reads once: after a switch of
     /// connection the model starts them again itself, once the old results are gone.
     @ObservationIgnored private var firstReadsWanted = false
+    /// The connections held and in view (`followedKey`) that `followConnection`
+    /// has caught up with; nil before it starts.
+    @ObservationIgnored private var followedKeyHandled: String?
     private(set) var errors: [UUID: String] = [:]
     private(set) var inspections: [DeviceKey: InspectResult] = [:]
     private(set) var inspecting: Set<DeviceKey> = []
@@ -171,6 +174,7 @@ final class DashboardModel {
     /// then starts over for those that changed (`connectionChanged`).
     private func followConnection() async {
         var key = followedKey
+        followedKeyHandled = key
         var keys = keysHeld()
         await loadHistory()
         cachesKey = connections.inUseKey
@@ -187,6 +191,7 @@ final class DashboardModel {
                 continue
             }
             key = followedKey
+            followedKeyHandled = key
             let before = keys
             keys = keysHeld()
             connectionChanged(keeping: Set(before.filter { keys[$0.key] == $0.value }.keys))
@@ -660,8 +665,10 @@ final class DashboardModel {
     /// Blueprints’ latest counts, added up (`ConnectionSummary`).
     func summary(of connectionID: UUID) -> ConnectionSummary {
         ConnectionSummary(trackedBlueprints(of: connectionID).map { tracked in
-            ConnectionSummary.Part(counts: latestCounts(tracked.id)?.counts, date: latestCounts(tracked.id)?.date,
-                                   pastDeadline: results[tracked.id]?.pastDeadline ?? 0,
+            let latest = latestCounts(tracked.id)
+            // the past-deadline number of the same refresh as the counts
+            return ConnectionSummary.Part(counts: latest?.counts, date: latest?.date,
+                                   pastDeadline: latest?.pastDeadline ?? 0,
                                    failed: errors[tracked.id].map { $0 != Self.stopped } ?? false)
         })
     }
@@ -678,12 +685,37 @@ final class DashboardModel {
     /// the newest saved one: the Overview, the sidebar and the menu bar item
     /// never show a share made from part of the devices (`isIncomplete`
     /// says so next to it). Its own dashboard shows it, with its warning.
-    func latestCounts(_ id: UUID) -> (counts: CategoryCounts, date: Date, rule: String?)? {
-        if let result = results[id] {
-            if isIncomplete(id), let saved = snapshots(id).last { return (saved.counts, saved.date, saved.target) }
-            return (result.counts, result.date, result.rule)
+    ///
+    /// `pastDeadline` is of that same refresh, never of another one: nil
+    /// when the saved refresh’s devices aren’t in memory.
+    func latestCounts(_ id: UUID) -> LatestCounts? {
+        Self.latest(session: results[id].map { (counts: $0.counts, date: $0.date, rule: $0.rule, pastDeadline: $0.pastDeadline) },
+                    incomplete: isIncomplete(id), saved: snapshots(id).last, newestSaved: newestSaved(id))
+    }
+
+    /// A refresh’s counts as the Overview, the sidebar and the menu bar item show them.
+    typealias LatestCounts = (counts: CategoryCounts, date: Date, rule: String?, pastDeadline: Int?)
+
+    /// `latestCounts`, from its parts: this session’s refresh, whether it is
+    /// incomplete, the newest entry of the history, and the newest saved
+    /// refresh with its devices. Every value comes from one refresh: an
+    /// incomplete refresh never lends its past-deadline number to the saved
+    /// refresh’s counts.
+    nonisolated static func latest(session: LatestCounts?, incomplete: Bool, saved: HistoryEntry?,
+                                   newestSaved: HistorySnapshot?) -> LatestCounts? {
+        func fromSaved(_ entry: HistoryEntry) -> LatestCounts {
+            // the saved refresh’s own devices, when the one in memory is that refresh
+            // (a date read back from its file is rounded to the millisecond)
+            let past = newestSaved.flatMap { newest in
+                abs(newest.date.timeIntervalSince(entry.date)) < 1 ? newest.devices.filter { $0.pastDeadline == true }.count : nil
+            }
+            return (entry.counts, entry.date, entry.target, past)
         }
-        return snapshots(id).last.map { ($0.counts, $0.date, $0.target) }
+        if let session {
+            if incomplete, let saved { return fromSaved(saved) }
+            return session
+        }
+        return saved.map(fromSaved)
     }
 
     /// The latest refresh of this session isn’t complete: shown, not saved, not notified from.
@@ -957,6 +989,9 @@ final class DashboardModel {
     /// ends it. A Blueprint whose last read was stopped isn’t read again.
     func readFirstTime() {
         firstReadsWanted = true
+        // the connections changed and the switch hasn't been made yet: it starts the first reads itself
+        // once the old results are gone; reads started now would be stopped by it, halfway through
+        if let handled = followedKeyHandled, handled != followedKey { return }
         let key = connections.viewKey
         if let firstReads, firstReads.key == key { return }
         let ids = connectionIDsInView
@@ -1427,12 +1462,21 @@ final class DashboardModel {
         let several = showsSeveralConnections || savedConnectionCount >= 2
         return trackedBlueprints.map { tracked in
             let name = several ? connectionName(tracked.connectionID) : nil
-            if let result = results[tracked.id] {
-                return DeviceSearch.Source(tracked: tracked, devices: result.devices, date: result.date, connectionName: name)
-            }
-            let last = newestSaved(tracked.id)
-            return DeviceSearch.Source(tracked: tracked, devices: last?.devices ?? [], date: last?.date, connectionName: name)
+            let session = results[tracked.id].map { (devices: $0.devices, date: $0.date) }
+            let found = Self.searched(session: session, standing: standings[tracked.id], saved: newestSaved(tracked.id))
+            return DeviceSearch.Source(tracked: tracked, devices: found.devices, date: found.date, connectionName: name)
         }
+    }
+
+    /// The devices Find a Device searches for one tracked Blueprint: this
+    /// session’s refresh, else the newest saved one with its unmeasured
+    /// devices. A refresh that found no devices where the one before had some
+    /// gives way to the saved one, as on the Overview (`latestCounts`); one
+    /// with unread status reports doesn’t: it holds every device.
+    nonisolated static func searched(session: (devices: [DeviceStatus], date: Date)?, standing: RefreshStanding?,
+                                     saved: HistorySnapshot?) -> (devices: [DeviceStatus], date: Date?) {
+        if let session, standing != .empty || saved == nil { return (session.devices, session.date) }
+        return (saved?.searchableDevices ?? [], saved?.date)
     }
 
     /// The tracked Blueprints of the saved connections the window doesn’t
@@ -1495,7 +1539,8 @@ final class DashboardModel {
         }) { first, _ in first }
         let latest = await Task.detached(priority: .utility) { list.map { history.latest(for: $0.id) } }.value
         return zip(list, latest).map { tracked, last in
-            DeviceSearch.Source(tracked: tracked, devices: last?.devices ?? [], date: last?.date, connectionName: names[tracked.connectionID])
+            DeviceSearch.Source(tracked: tracked, devices: last?.searchableDevices ?? [], date: last?.date,
+                                connectionName: names[tracked.connectionID])
         }
     }
 

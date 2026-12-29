@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.2 — 2026-12-29
+
+- Only the version and deadline a Blueprint asks for now count. A device that still has an older version pending no longer counts as past that version’s deadline; the device detail shows the older version with its own deadline.
+- A Mac is pointed out as installing for too long after 16 hours instead of 4, because a Mac that installs at night often reports the new version only the next day. iPhones and iPads keep 4 hours.
+- Clearer diagnoses when no update is offered, when a device has too little free space, when an update fails without details, and when a device contacts Jamf but hasn’t sent a status report.
+- A device running a beta of its target version no longer counts as on target until it installs the release. The history chart marks the first refresh with this change.
+- The Overview’s “past the deadline” number always comes from the same refresh as the counts next to it.
+- Find a Device also finds devices without a target, and searches the last complete refresh when the newest one found no devices.
+- Choosing All Connections during a first read no longer leaves a Blueprint unread.
+- The activity log and its bug report hide more passwords, keys and serial numbers.
+- A number that is too large to read no longer stops the app.
+
 ## 0.5.1 — 2026-12-18
 
 - Devices whose status couldn’t be read show as “Status not read” and no longer raise the share on target. Such a refresh is marked with a warning, and isn’t saved or notified.
