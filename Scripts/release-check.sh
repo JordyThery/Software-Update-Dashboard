@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Software Update Dashboard's release check: JTKit's template
-# (Scripts/release-check-lib.sh) with this app's settings. See JTKit's
-# ROADMAP, step 11. Run from anywhere: ./Scripts/release-check.sh [options]
+# (Scripts/release-check-lib.sh) with this app's settings. See "Testing" in
+# JTKit's CLAUDE.md. Run from anywhere: ./Scripts/release-check.sh [options]
 #
 # Tenants are roles on the local allow-list, never named here:
 # - jamfpro-production: the read-only production Jamf Pro, over the Platform
